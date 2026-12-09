@@ -193,6 +193,7 @@ if (Environment.GetEnvironmentVariable("NBD_DUMP_APPROVED_PATTERNS") == "1")
     return;
 }
 tests.Add(("Visual regression: approved pattern positions unchanged", VisualRegressionApprovedPatternPositionsUnchanged));
+tests.Add(("DXF sheet layout: blocks inside the frame, no overlaps, 3-12 m faces, both cut methods", DxfSheetLayoutTests.Run));
 tests.Add(("DXF export: balanced SECTION/ENDSEC, integer group codes, EOF terminator, culture-invariant coordinates", DxfExportIsWellFormedAndCultureInvariant));
 tests.Add(("CSV hole schedule: header column count matches every row", CsvHoleScheduleColumnCountsMatchHeader));
 tests.Add(("CSV escaping: formula-prefixed and comma-containing values are defused and quoted", CsvEscapingDefusesFormulasAndQuotesCommas));

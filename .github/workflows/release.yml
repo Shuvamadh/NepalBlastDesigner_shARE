@@ -1,0 +1,62 @@
+# Builds the Windows app (RoundCAD) from this snapshot and publishes it as a
+# GitHub pre-release with a ready-to-run zip. Runs on every push to main
+# (each refresh from master) and can be started by hand from the Actions tab.
+name: Build Windows beta
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build and run engine tests
+        shell: pwsh
+        run: |
+          dotnet build tests/NepalBlastDesigner.Engine.Tests -c Release
+          dotnet tests/NepalBlastDesigner.Engine.Tests/bin/Release/net8.0/NepalBlastDesigner.Engine.Tests.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish self-contained win-x64 app
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse --short HEAD)
+          $folder = "RoundCAD-beta-$env:GITHUB_RUN_NUMBER-win-x64"
+          dotnet publish src/NepalBlastDesigner.UI -c Release -r win-x64 --self-contained true `
+            -p:IncludeSmokes=false -p:DebugType=none -p:DebugSymbols=false `
+            -p:BuildId="share-$env:GITHUB_RUN_NUMBER" `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "out/$folder"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "out/$folder" -DestinationPath "$folder.zip"
+          "ZIP=$folder.zip" | Out-File -Append $env:GITHUB_ENV
+          "TAG=beta-$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
+          "TITLE=RoundCAD beta $env:GITHUB_RUN_NUMBER ($sha)" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Create pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Beta build for testing. Windows 10/11, 64-bit. No install needed.
+
+          1. Download $env:ZIP below.
+          2. Right-click it > Extract All.
+          3. Open the extracted folder and run NepalBlastDesigner.UI.exe.
+             If Windows SmartScreen warns, click More info > Run anyway.
+
+          This is decision-support software. Final blast design, approval and execution remain the
+          responsibility of a qualified blasting engineer.
+          "@
+          gh release create $env:TAG $env:ZIP --title $env:TITLE --notes $notes --prerelease --target $env:GITHUB_SHA

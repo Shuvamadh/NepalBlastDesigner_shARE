@@ -1576,30 +1576,34 @@ public static class ReportSetExporter
     }
 }
 
+/// <summary>Extent of one sheet block, in drawing units (metres).</summary>
+public sealed record DxfBlockBox(string Name, double MinX, double MinY, double MaxX, double MaxY);
+
+/// <summary>The DXF text plus the measured extents of every block and of the frame.</summary>
+public sealed record DxfSheetLayout(string Dxf, IReadOnlyList<DxfBlockBox> Blocks, DxfBlockBox Frame);
+
 public static class DxfExporter
 {
     public static string BuildString(BlastDesign design) => BuildString(design, []);
 
-    public static string BuildString(BlastDesign design, IEnumerable<ConstructionEntity> constructionEntities)
+    public static string BuildString(BlastDesign design, IEnumerable<ConstructionEntity> constructionEntities) =>
+        BuildLayout(design, constructionEntities).Dxf;
+
+    /// <summary>
+    /// Builds the DXF and reports where every sheet block ended up. Each block (title, face view, summary
+    /// column, tables, sections, notes, title-block table) is drawn at its own origin, measured, and then
+    /// placed in a zone so that no two blocks overlap and the frame always encloses all of them.
+    /// </summary>
+    public static DxfSheetLayout BuildLayout(BlastDesign design, IEnumerable<ConstructionEntity> constructionEntities)
     {
         using InvariantCultureScope culture = InvariantCultureScope.Enter(); // INF-40
         ExportGeometry g = ExportGeometry.Compute(design.Input);
         List<ConstructionEntity> construction = constructionEntities.ToList();
-        List<string> e = [];
-        e.AddRange(new[]
-        {
-            "0","SECTION","2","HEADER",
-            "9","$ACADVER","1","AC1009",
-            "9","$INSUNITS","70","6",
-            "0","ENDSEC"
-        });
-        AddLayerTable(e);
-        e.AddRange(new[] { "0","SECTION","2","ENTITIES" });
-        int entitiesStart = e.Count;
-        e.Add(Text("TITLE_BLOCK", -g.Radius, g.Height + 0.65, 0.22, $"{Branding.ProductName.ToUpperInvariant()} - BLAST DESIGN DRAWING"));
-        e.Add(Text("SUMMARY", -g.Radius, g.Height + 0.38, 0.12, $"{design.Input.ProjectName} | {design.Input.TunnelName} | {design.Input.Chainage}"));
-        e.Add(Text("SUMMARY", -g.Radius, g.Height + 0.16, 0.10, $"Drawing {design.Input.DrawingNo} Rev {design.Input.Revision} | Status: {DesignApproval.StatusText(design)} | Face centre XYZ {F(design.Input.FaceCenterX())}, {F(design.Input.FaceCenterY())}, {F(design.Input.FaceCenterZ())}"));
-        AddFrame(e, g);
+        List<string> header = [];
+        List<string> e = []; // face view
+        header.Add(Text("TITLE_BLOCK", 0, 0.38, 0.22, $"{Branding.ProductName.ToUpperInvariant()} - BLAST DESIGN DRAWING"));
+        header.Add(Text("SUMMARY", 0, 0.16, 0.12, $"{design.Input.ProjectName} | {design.Input.TunnelName} | {design.Input.Chainage}"));
+        header.Add(Text("SUMMARY", 0, 0, 0.10, $"Drawing {design.Input.DrawingNo} Rev {design.Input.Revision} | Status: {DesignApproval.StatusText(design)} | Face centre XYZ {F(design.Input.FaceCenterX())}, {F(design.Input.FaceCenterY())}, {F(design.Input.FaceCenterZ())}"));
         AddOutline(e, g);
         e.Add(Line("CENTERLINE", 0, -0.2, 0, g.Height + 0.2));
         AddSectionCutPlaneMarkers(e, g);
@@ -1620,8 +1624,9 @@ public static class DxfExporter
                 e.Add(Text("DELAY_LABELS", h.X + radius + 0.03, h.Y - radius - 0.09, 0.08, DelayReviewCsvExporter.FormatDetonatorLabel(h)));
             }
         }
-        double x = g.Radius + 1.1;
-        double y = g.Height;
+        List<string> summary = [];
+        double x = 0;
+        double y = 0;
         foreach (string row in new[]
         {
             "DESIGN SUMMARY",
@@ -1653,25 +1658,220 @@ public static class DxfExporter
             $"Max recommended advance: {F(design.DrillingLengthLimit.MaximumRecommendedAdvance,2)} m"
         })
         {
-            e.Add(Text("SUMMARY", x, y, 0.10, row));
+            summary.Add(Text("SUMMARY", x, y, 0.10, row));
             y -= 0.22;
         }
-        AddDrawingLegend(e, design, g.Radius + 1.1, y - 0.15);
-        AddBlastParameterTable(e, design, g.Radius + 1.1, y - 1.35);
-        AddDelayTable(e, design, g.Radius + 1.1, y - 4.55);
-        AddScaleBar(e, -g.Radius, -0.22);
-        AddTitleBlockTable(e, design, g);
-        AddEngineeringNotes(e, design, -g.Radius, -0.6);
+        List<string> legend = [];
+        AddDrawingLegend(legend, design, 0, 0);
+        List<string> parameters = [];
+        AddBlastParameterTable(parameters, design, 0, 0);
+        List<string> delays = [];
+        AddDelayTable(delays, design, 0, 0);
+        AddScaleBar(e, -g.Radius, -0.75);
         AddDimensionLines(e, g, design);
-        AddSectionElevationDxf(e, design, g);
-        AddVerticalSectionDxf(e, design, g);
-        AddOutputStamp(e, design, g);
-        // OD-19 (2026-12-09): the charge-combination table is back on the drawing - the hole labels carry the
-        // combination ID and the engineer reads its bottom/column split here. It goes under everything already
-        // drawn, left-aligned with the H-H section, so it cannot overlap the summary column or the sections.
-        AddChargeCombinationTable(e, design, -g.Radius - 0.1, LowestDrawnY(e, entitiesStart) - 0.45);
-        e.AddRange(["0","ENDSEC","0","EOF"]);
-        return string.Join("\r\n", e) + "\r\n";
+        AddWatermark(e, design, g);
+        List<string> notes = [];
+        AddEngineeringNotes(notes, design, 0, 0);
+        List<string> status = [];
+        AddOutputStampLines(status, design, 0, 0);
+        List<string> sectionHh = [];
+        AddSectionElevationDxf(sectionHh, design, g);
+        List<string> sectionVv = [];
+        AddVerticalSectionDxf(sectionVv, design, g);
+        // OD-19 (2026-12-09): the charge-combination table is on the drawing - the hole labels carry the
+        // combination ID and the engineer reads its bottom/column split here.
+        List<string> charge = [];
+        AddChargeCombinationTable(charge, design, 0, 0);
+
+        // ---- zone layout -------------------------------------------------------------------------------
+        // Zones: HEADER on top; FACE (fixed at the model origin) with the right-hand summary columns beside it
+        // (legend, parameter and delay tables stack in columns no taller than the face view or 7 m); the lower
+        // shelf (sections, charge table, notes, status) wraps at the width of the upper zones; the title-block
+        // table and disclaimer strip close the sheet. The frame is the bounding box of everything plus a margin.
+        const double gap = 0.3;
+        List<(string Name, List<string> Ents)> placed = [];
+        DxfBox faceBox = Measure(e)!.Value;
+        placed.Add(("FACE", e));
+        List<string> headerPlaced = PlaceBottomLeft(header, faceBox.MinX, faceBox.MaxY + gap);
+        placed.Add(("HEADER", headerPlaced));
+
+        double colX = faceBox.MaxX + gap, colTop = faceBox.MaxY, colY = colTop, colW = 0;
+        double colLimit = Math.Max(faceBox.MaxY - faceBox.MinY, 7.0);
+        DxfBox? rightZone = null;
+        foreach ((string Name, List<string> Ents) block in new[] { ("SUMMARY", summary), ("LEGEND", legend), ("BLAST_PARAMETERS", parameters), ("DELAYS", delays) })
+        {
+            DxfBox? m = Measure(block.Ents);
+            if (m is null) continue;
+            DxfBox box = m.Value;
+            if (colY < colTop && colTop - (colY - box.Height) > colLimit)
+            {
+                colX += colW + gap;
+                colY = colTop;
+                colW = 0;
+            }
+            placed.Add((block.Name, PlaceTopLeft(block.Ents, colX, colY)));
+            colW = Math.Max(colW, box.Width);
+            colY -= box.Height + gap;
+            DxfBox placedBox = new(colX, colY + gap, colX + box.Width, colY + gap + box.Height);
+            rightZone = rightZone is null ? placedBox : rightZone.Value.Union(placedBox);
+        }
+
+        DxfBox upper = faceBox.Union(Measure(headerPlaced)!.Value);
+        if (rightZone is not null) upper = upper.Union(rightZone.Value);
+        double shelfLeft = faceBox.MinX;
+        double shelfTop = Math.Min(faceBox.MinY, rightZone?.MinY ?? faceBox.MinY) - gap;
+        double shelfWidth = Math.Max(upper.MaxX - shelfLeft, 8.0);
+        double sx = shelfLeft, sy = shelfTop, rowHeight = 0;
+        foreach ((string Name, List<string> Ents) block in new[] { ("SECTION_HH", sectionHh), ("SECTION_VV", sectionVv), ("CHARGE_COMBINATIONS", charge), ("NOTES", notes), ("STATUS_STAMP", status) })
+        {
+            DxfBox? m = Measure(block.Ents);
+            if (m is null) continue;
+            DxfBox box = m.Value;
+            if (sx > shelfLeft && sx + box.Width > shelfLeft + shelfWidth)
+            {
+                sx = shelfLeft;
+                sy -= rowHeight + gap;
+                rowHeight = 0;
+            }
+            placed.Add((block.Name, PlaceTopLeft(block.Ents, sx, sy)));
+            sx += box.Width + gap;
+            rowHeight = Math.Max(rowHeight, box.Height);
+        }
+
+        DxfBox content = placed.Select(p => Measure(p.Ents)!.Value).Aggregate((a, b) => a.Union(b));
+        const double stripHeight = 0.45, tableHeight = 0.68;
+        double disclaimerWidth = 0.16 + EstimateTextWidth(0.08, Branding.DisclaimerText);
+        double firstStripWidth = 0.16 + EstimateTextWidth(0.08, DisclaimerLine1);
+        // Frame values are rounded outward to the 3 decimals the DXF writes, so a block that spans the frame
+        // exactly (title table, disclaimer strip) cannot end up a rounding error outside it.
+        double frameMinX = Math.Floor((content.MinX - gap) * 1000) / 1000;
+        double frameMaxX = Math.Ceiling((frameMinX + Math.Max(Math.Max(content.Width + 2 * gap, 8.0), Math.Max(disclaimerWidth, firstStripWidth))) * 1000) / 1000;
+        double frameMaxY = Math.Ceiling((content.MaxY + gap) * 1000) / 1000;
+        double tableTop = Math.Round(content.MinY - gap, 3);
+        double tableBottom = Math.Round(tableTop - tableHeight, 3);
+        double frameMinY = Math.Round(tableBottom - stripHeight, 3);
+
+        List<string> titleTable = [];
+        AddTitleBlockTable(titleTable, design, frameMinX, frameMaxX, tableBottom, tableTop);
+        placed.Add(("TITLE_TABLE", titleTable));
+        List<string> frame = [];
+        AddFrame(frame, frameMinX, frameMinY, frameMaxX, frameMaxY, tableBottom);
+        DxfBox frameBox = new(frameMinX, frameMinY, frameMaxX, frameMaxY);
+        placed.Add(("DISCLAIMER_STRIP", [.. frame.Skip(5)]));
+
+        List<DxfBlockBox> blocks = placed.Select(p =>
+        {
+            DxfBox m = Measure(p.Ents)!.Value;
+            return new DxfBlockBox(p.Name, m.MinX, m.MinY, m.MaxX, m.MaxY);
+        }).ToList();
+
+        List<string> output =
+        [
+            "0","SECTION","2","HEADER",
+            "9","$ACADVER","1","AC1009",
+            "9","$INSUNITS","70","6",
+            "0","ENDSEC"
+        ];
+        AddLayerTable(output);
+        output.AddRange(new[] { "0", "SECTION", "2", "ENTITIES" });
+        output.AddRange(frame.Take(5));
+        foreach ((string Name, List<string> Ents) block in placed.Where(p => p.Name != "DISCLAIMER_STRIP")) output.AddRange(block.Ents);
+        output.AddRange(frame.Skip(5));
+        output.AddRange(["0", "ENDSEC", "0", "EOF"]);
+        return new DxfSheetLayout(string.Join("\r\n", output) + "\r\n", blocks,
+            new DxfBlockBox("FRAME", frameBox.MinX, frameBox.MinY, frameBox.MaxX, frameBox.MaxY));
+    }
+
+    private const string DisclaimerLine1 = "Prepared / Checked / Approved fields are listed in the drawing summary. Verify in field before execution.";
+
+    private readonly record struct DxfBox(double MinX, double MinY, double MaxX, double MaxY)
+    {
+        public double Width => MaxX - MinX;
+        public double Height => MaxY - MinY;
+        public DxfBox Union(DxfBox o) => new(Math.Min(MinX, o.MinX), Math.Min(MinY, o.MinY), Math.Max(MaxX, o.MaxX), Math.Max(MaxY, o.MaxY));
+    }
+
+    /// <summary>Conservative text width: 0.7 x height per character (wider than most CAD fonts).</summary>
+    private static double EstimateTextWidth(double size, string text) => 0.7 * size * text.Length;
+
+    /// <summary>Bounding box of the entities (LINE, CIRCLE, TEXT incl. rotation) or null if there are none.</summary>
+    private static DxfBox? Measure(IEnumerable<string> entities)
+    {
+        bool any = false;
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        void Add(double x, double y)
+        {
+            any = true;
+            minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
+            minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+        }
+        foreach (string ent in entities)
+        {
+            string[] c = ent.Split("\r\n");
+            string type = c.Length > 1 ? c[1] : "";
+            double x1 = 0, y1 = 0, x2 = 0, y2 = 0, size = 0, angle = 0;
+            string text = "";
+            for (int k = 0; k + 1 < c.Length; k += 2)
+            {
+                string v = c[k + 1];
+                switch (c[k])
+                {
+                    case "10": x1 = P(v); break;
+                    case "20": y1 = P(v); break;
+                    case "11": x2 = P(v); break;
+                    case "21": y2 = P(v); break;
+                    case "40": size = P(v); break;
+                    case "50": angle = P(v) * Math.PI / 180.0; break;
+                    case "1": text = v; break;
+                }
+            }
+            if (type == "LINE") { Add(x1, y1); Add(x2, y2); }
+            else if (type == "CIRCLE") { Add(x1 - size, y1 - size); Add(x1 + size, y1 + size); }
+            else if (type == "TEXT")
+            {
+                double w = EstimateTextWidth(size, text);
+                double cos = Math.Cos(angle), sin = Math.Sin(angle);
+                foreach ((double dx, double dy) in new[] { (0.0, -0.25 * size), (w, -0.25 * size), (w, size), (0.0, size) })
+                {
+                    Add(x1 + dx * cos - dy * sin, y1 + dx * sin + dy * cos);
+                }
+            }
+        }
+        return any ? new DxfBox(minX, minY, maxX, maxY) : null;
+
+        static double P(string v) => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : 0;
+    }
+
+    private static List<string> PlaceTopLeft(List<string> ents, double left, double top)
+    {
+        DxfBox b = Measure(ents)!.Value;
+        return Shift(ents, left - b.MinX, top - b.MaxY);
+    }
+
+    private static List<string> PlaceBottomLeft(List<string> ents, double left, double bottom)
+    {
+        DxfBox b = Measure(ents)!.Value;
+        return Shift(ents, left - b.MinX, bottom - b.MinY);
+    }
+
+    /// <summary>Translates entities by rewriting the X (10, 11) and Y (20, 21) group values.</summary>
+    private static List<string> Shift(List<string> ents, double dx, double dy)
+    {
+        List<string> result = new(ents.Count);
+        foreach (string ent in ents)
+        {
+            string[] c = ent.Split("\r\n");
+            for (int k = 0; k + 1 < c.Length; k += 2)
+            {
+                bool isX = c[k] is "10" or "11", isY = c[k] is "20" or "21";
+                if ((isX || isY) && double.TryParse(c[k + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+                {
+                    c[k + 1] = F(v + (isX ? dx : dy));
+                }
+            }
+            result.Add(string.Join("\r\n", c));
+        }
+        return result;
     }
 
     public static void Write(string path, BlastDesign design) => Write(path, design, []);
@@ -1680,14 +1880,17 @@ public static class DxfExporter
         File.WriteAllBytes(path, Encoding.ASCII.GetBytes(BuildString(design, constructionEntities)));
 
     /// <summary>EXP-5/EXP-6: status, version and library lines under the notes, and the stamp across the face view.</summary>
-    private static void AddOutputStamp(List<string> e, BlastDesign design, ExportGeometry g)
+    private static void AddOutputStampLines(List<string> e, BlastDesign design, double x, double y)
     {
-        double y = -0.52;
-        foreach (string line in OutputStamp.Lines(design).Take(3).Reverse())
+        foreach (string line in OutputStamp.Lines(design).Take(3))
         {
-            e.Add(Text("TITLE_BLOCK", -g.Radius - 0.52, y, 0.06, line));
-            y += 0.10;
+            e.Add(Text("TITLE_BLOCK", x, y, 0.06, line));
+            y -= 0.10;
         }
+    }
+
+    private static void AddWatermark(List<string> e, BlastDesign design, ExportGeometry g)
+    {
         string stamp = OutputStamp.Watermark(design);
         if (stamp.Length == 0) return;
         double angle = Math.PI / 6, length = Math.Max(2.4, g.Width * 1.05);
@@ -1737,27 +1940,20 @@ public static class DxfExporter
         e.AddRange(new[] { "0","LAYER","2",name,"70","0","62",colour.ToString(CultureInfo.InvariantCulture),"6","CONTINUOUS" });
     }
 
-    private static void AddFrame(List<string> e, ExportGeometry g)
+    /// <summary>First five entries: the frame rectangle and the title-strip line; the rest: the disclaimer text.</summary>
+    private static void AddFrame(List<string> e, double minX, double minY, double maxX, double maxY, double stripTopY)
     {
-        double minX = -g.Radius - 0.6;
-        double maxX = g.Radius + 4.7;
-        double minY = -0.9;
-        double maxY = g.Height + 0.95;
         e.Add(Line("FRAME", minX, minY, maxX, minY));
         e.Add(Line("FRAME", maxX, minY, maxX, maxY));
         e.Add(Line("FRAME", maxX, maxY, minX, maxY));
         e.Add(Line("FRAME", minX, maxY, minX, minY));
-        e.Add(Line("TITLE_BLOCK", minX, minY + 0.38, maxX, minY + 0.38));
-        e.Add(Text("TITLE_BLOCK", minX + 0.08, minY + 0.24, 0.08, "Prepared / Checked / Approved fields are listed in the drawing summary. Verify in field before execution."));
+        e.Add(Line("TITLE_BLOCK", minX, stripTopY, maxX, stripTopY));
+        e.Add(Text("TITLE_BLOCK", minX + 0.08, minY + 0.24, 0.08, DisclaimerLine1));
         e.Add(Text("TITLE_BLOCK", minX + 0.08, minY + 0.10, 0.08, Branding.DisclaimerText));
     }
 
-    private static void AddTitleBlockTable(List<string> e, BlastDesign design, ExportGeometry g)
+    private static void AddTitleBlockTable(List<string> e, BlastDesign design, double minX, double maxX, double minY, double maxY)
     {
-        double minX = -g.Radius - 0.6;
-        double maxX = g.Radius + 4.7;
-        double minY = -1.62;
-        double maxY = -0.94;
         double labelX = minX + 0.08;
         double valueX = minX + 1.1;
         double midX = minX + (maxX - minX) * 0.52;
@@ -2267,25 +2463,6 @@ public static class DxfExporter
         {
             e.Add(Text("CHARGING", x, y, 0.070, $"See schedule for {combinations.Count - 10} additional charge combinations."));
         }
-    }
-
-    /// <summary>Lowest Y (group codes 20/21) of the entities written from <paramref name="start"/> on.</summary>
-    private static double LowestDrawnY(List<string> e, int start)
-    {
-        double lowest = 0;
-        for (int i = start; i < e.Count; i++)
-        {
-            string[] codes = e[i].Split("\r\n");
-            for (int k = 0; k + 1 < codes.Length; k += 2)
-            {
-                if ((codes[k] == "20" || codes[k] == "21") &&
-                    double.TryParse(codes[k + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
-                {
-                    lowest = Math.Min(lowest, y);
-                }
-            }
-        }
-        return lowest;
     }
 
     private static string Prefix(HoleGroupType group) => group switch

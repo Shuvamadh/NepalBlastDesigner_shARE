@@ -42,7 +42,7 @@ SHA="$(git -C "$TMP/src" rev-parse --short HEAD)"
 
 # Wipe the share working tree (keep .git and this script), then copy the keep list.
 cd "$SHARE_ROOT"
-find . -mindepth 1 -maxdepth 1 ! -name .git ! -name tools -exec rm -rf {} +
+find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name tools -exec rm -rf {} +
 for p in "${KEEP[@]}"; do
   if [ -e "$TMP/src/$p" ]; then
     mkdir -p "$(dirname "$p")"
@@ -65,15 +65,15 @@ git ls-files -co --exclude-standard -- . ':!tools' | while read -r f; do
   sed -i -E 's/UT1-style/field-style/g; s/Seti-HRT/trial-workbook/g; s/\bSeti workbook/trial workbook/g; s/\bSeti\b/field/g' "$f"
 done
 PRIVATE_NAMES='UT1|Doosan|Malun|Dona|CEC|Seti|Tanahu|Tamakoshi|Jagadulla|Solu|Shuvam|AAYU'
-if grep -rIn -w -i -E "$PRIVATE_NAMES" --exclude-dir=.git --exclude-dir=tools . ; then
+if grep -rIn -w -i -E "$PRIVATE_NAMES" --exclude-dir=.git --exclude-dir=.github --exclude-dir=tools . ; then
   echo "error: private names found above; fix the replacements before sharing." >&2
   exit 1
 fi
 
 # Short note at the top of the README for readers of the share copy.
 {
-  printf '> **Shared snapshot.** This repository holds only the main source code of NepalBlastDesigner, taken from `%s` at commit `%s`. Work branches, history, internal notes, private field data and reference PDFs are not included, so a few links and scripts mentioned below are absent here.\n\n' "$SOURCE_BRANCH" "$SHA"
-  cat README.md
+  printf '> **Shared snapshot.** This repository holds only the main source code of NepalBlastDesigner, taken from `%s` at commit `%s`. Work branches, history, internal notes, private field data and reference PDFs are not included, so a few links and scripts mentioned below are absent here.\n>\n> **Just want to run it?** Go to [Releases](../../releases), download the newest `RoundCAD-beta-...-win-x64.zip`, extract it and run `NepalBlastDesigner.UI.exe` (Windows 10/11, 64-bit, no install). If SmartScreen warns, click More info > Run anyway.\n\n' "$SOURCE_BRANCH" "$SHA"
+  sed "1s/^\xEF\xBB\xBF//" README.md
 } > README.md.tmp && mv README.md.tmp README.md
 
 git add -A
