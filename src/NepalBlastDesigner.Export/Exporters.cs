@@ -1,0 +1,2609 @@
+using System.Globalization;
+using System.Text;
+using NepalBlastDesigner.Core;
+using NepalBlastDesigner.Core.Geometry;
+using NepalBlastDesigner.Engine;
+using NepalBlastDesigner.Engine.Geometry;
+
+namespace NepalBlastDesigner.Export;
+
+public static class CsvExporter
+{
+    public static string BuildString(BlastDesign design)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine($"# BlastDesignMethod,{design.Input.BlastDesignMethod}");
+        sb.AppendLine("HoleID,Group,CollarX_m,CollarY_m,BottomX_m,BottomY_m,BottomAdvance_m,CollarRealX_m,CollarRealY_m,CollarRealZ_m,BottomRealX_m,BottomRealY_m,BottomRealZ_m,Length_m,Diameter_mm,Angle_deg,ChargeKg,ChargeCombination,BottomChargeKg,ColumnChargeKg,BottomChargeLength_m,ColumnChargeLength_m,BottomCartridges,ColumnCartridges,DelayNumber,DelayTime_ms,DetonatorLabel,DetonatorIntervalNumber,StemLength_m,Remarks,IsManual");
+        foreach (BlastHole h in design.Pattern.Holes)
+        {
+            sb.AppendLine(string.Join(",", [
+                Csv(h.HoleId), Csv(h.Group.ToString()), F(h.X), F(h.Y), F(h.BottomX), F(h.BottomY), F(h.BottomAdvance), F(h.RealX), F(h.RealY), F(h.RealZ), F(h.BottomRealX), F(h.BottomRealY), F(h.BottomRealZ),
+                F(h.Length,2), F(h.Diameter,0), F(h.Angle,1), F(h.ChargeKg,2), Csv(h.ChargeCombinationId), F(h.BottomChargeKg,2), F(h.ColumnChargeKg,2), F(h.BottomChargeLength,2), F(h.ColumnChargeLength,2), F(h.BottomCartridgeCount,1), F(h.ColumnCartridgeCount,1), h.DelayNumber.ToString(CultureInfo.InvariantCulture), F(h.DelayTimeMs,1), Csv(DelayReviewCsvExporter.FormatDetonatorLabel(h)), h.DetonatorIntervalNumber.ToString(CultureInfo.InvariantCulture), F(h.StemLength,2), Csv(h.Remarks), h.IsManual ? "Y" : ""
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static void Write(string path, BlastDesign design) => OutputStamp.WriteCsv(path, BuildString(design), design);
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public sealed record DelayReviewRow(
+    int Sequence,
+    int DelayNumber,
+    string DetonatorLabel,
+    double TimeMs,
+    double IntervalMs,
+    int HoleCount,
+    double ChargeKg,
+    double PpvMmPerSecond,
+    string Groups,
+    string HoleIds,
+    bool MaxChargeOk,
+    bool PpvOk,
+    string SequenceCheck,
+    string Action);
+
+public static class DelayReviewCsvExporter
+{
+    public static IReadOnlyList<DelayReviewRow> BuildRows(BlastDesign design)
+    {
+        List<IGrouping<double, BlastHole>> groups = design.Pattern.Holes
+            .Where(h => !h.IsEmpty)
+            .GroupBy(DelayGroupTime)
+            .OrderBy(g => g.Key)
+            .ToList();
+
+        List<DelayReviewRow> rows = [];
+        double previousTime = 0;
+        int previousZoneRank = 0;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            IGrouping<double, BlastHole> group = groups[i];
+            List<BlastHole> holes = group.OrderBy(h => h.HoleId, StringComparer.OrdinalIgnoreCase).ToList();
+            double charge = group.Sum(h => h.ChargeKg);
+            double ppv = DesignEngine.EstimatePpv(design.Input, charge);
+            double time = group.Max(h => h.DelayTimeMs > 0 ? h.DelayTimeMs : DetonatorPlanEngine.NominalDelayTimeMs(h));
+            double interval = i == 0 ? time : Math.Max(0, time - previousTime);
+            int zoneRank = group.Select(h => DelayZoneRank(h.Group)).DefaultIfEmpty(previousZoneRank).Min();
+            bool chargeOk = design.Input.MaxChargePerDelay <= 0 || charge <= design.Input.MaxChargePerDelay + 1e-9;
+            bool ppvOk = design.Input.PpvLimit <= 0 || ppv <= design.Input.PpvLimit + 1e-9;
+            bool sequenceOk = i == 0 || zoneRank >= previousZoneRank;
+            bool mixedZones = group.Select(h => h.Group).Distinct().Count() > 1;
+
+            rows.Add(new DelayReviewRow(
+                i + 1,
+                group.Min(h => h.DelayNumber),
+                DelayGroupLabel(holes),
+                time,
+                interval,
+                group.Count(),
+                charge,
+                ppv,
+                string.Join("/", group.Select(h => h.Group.ToString()).Distinct().OrderBy(g => DelayZoneRank(Enum.Parse<HoleGroupType>(g))).ThenBy(g => g)),
+                HoleIdSample(holes),
+                chargeOk,
+                ppvOk,
+                sequenceOk ? "OK" : "Review order",
+                DelayReviewAction(chargeOk, ppvOk, sequenceOk, mixedZones)));
+            previousTime = time;
+            previousZoneRank = Math.Max(previousZoneRank, zoneRank);
+        }
+
+        return rows;
+    }
+
+    public static string BuildString(BlastDesign design)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine("Seq,DelayNumber,Time_ms,Interval_ms,DetonatorLabel,HoleCount,Charge_kg,PPV_mm_s,Groups,HoleIDs,MaxChargeOK,PPVOK,SequenceCheck,Action");
+        foreach (DelayReviewRow row in BuildRows(design))
+        {
+            sb.AppendLine(string.Join(",", [
+                row.Sequence.ToString(CultureInfo.InvariantCulture),
+                row.DelayNumber.ToString(CultureInfo.InvariantCulture),
+                F(row.TimeMs, 1),
+                F(row.IntervalMs, 1),
+                Csv(row.DetonatorLabel),
+                row.HoleCount.ToString(CultureInfo.InvariantCulture),
+                F(row.ChargeKg, 2),
+                F(row.PpvMmPerSecond, 2),
+                Csv(row.Groups),
+                Csv(row.HoleIds),
+                row.MaxChargeOk ? "TRUE" : "FALSE",
+                row.PpvOk ? "TRUE" : "FALSE",
+                Csv(row.SequenceCheck),
+                Csv(row.Action)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static void Write(string path, BlastDesign design) => OutputStamp.WriteCsv(path, BuildString(design), design);
+
+    private static int DelayZoneRank(HoleGroupType group) => group switch
+    {
+        HoleGroupType.Cut => 1,
+        HoleGroupType.Auxiliary => 2,
+        HoleGroupType.Stoping => 3,
+        HoleGroupType.Contour => 4,
+        HoleGroupType.Lifter => 5,
+        _ => 9
+    };
+
+    private static string HoleIdSample(IReadOnlyList<BlastHole> holes)
+    {
+        const int take = 20;
+        string sample = string.Join(" ", holes.Take(take).Select(h => h.HoleId));
+        return holes.Count <= take ? sample : sample + $" +{holes.Count - take}";
+    }
+
+    public static string FormatDetonatorLabel(BlastHole hole)
+    {
+        if (hole.IsEmpty || hole.DelayNumber <= 0) return "Relief";
+        return string.IsNullOrWhiteSpace(hole.DetonatorLabel)
+            ? $"D{hole.DelayNumber}"
+            : hole.DetonatorLabel.Trim();
+    }
+
+    private static double DelayGroupTime(BlastHole hole)
+    {
+        if (hole.DelayTimeMs > 0) return Math.Round(hole.DelayTimeMs, 3);
+        return hole.DelayNumber;
+    }
+
+    private static string DelayGroupLabel(IReadOnlyList<BlastHole> holes)
+    {
+        string[] labels = holes
+            .Select(FormatDetonatorLabel)
+            .Where(label => !string.Equals(label, "Relief", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (labels.Length == 0) return "Relief";
+        return labels.Length == 1 ? labels[0] : string.Join("/", labels);
+    }
+
+    private static string DelayReviewAction(bool chargeOk, bool ppvOk, bool sequenceOk, bool mixedZones)
+    {
+        if (!sequenceOk) return "Review firing order before export.";
+        if (!chargeOk && !ppvOk) return "Split delay group and reduce charge per delay.";
+        if (!chargeOk) return "Split delay or reduce holes in this delay.";
+        if (!ppvOk) return "Reduce charge per delay or review vibration constants.";
+        if (mixedZones) return "Mixed zones in one delay; acceptable only after review.";
+        return "OK for engineering review.";
+    }
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class FieldResultCsvExporter
+{
+    private static readonly CsvColumn[] Columns =
+    [
+        new("BlastRoundId"),
+        new("BlastDate"),
+        new("FaceId"),
+        new("Chainage"),
+        new("ContractorCrew"),
+        new("Shift"),
+        new("DrillJumboType"),
+        new("NumberOfBooms"),
+        new("HoleMarkingMethod"),
+        new("DrillingAccuracyRating"),
+        new("AverageHoleDeviation"),
+        new("DrillingTime_h", "DrillingTimeHours"),
+        new("ChargingTime_h", "ChargingTimeHours"),
+        new("VentilationTime_h", "VentilationTimeHours"),
+        new("MuckingTime_h", "MuckingTimeHours"),
+        new("SupportTime_h", "SupportTimeHours"),
+        new("TotalCycleTime_h", "TotalCycleTimeHours"),
+        new("PlannedAdvance_m", "PlannedAdvance"),
+        new("ActualAdvance_m", "ActualAdvance"),
+        new("PullEfficiency"),
+        new("MeasuredOverbreak_m", "MeasuredOverbreak"),
+        new("MeasuredOverbreakLeftWall_m", "MeasuredOverbreakLeftWall"),
+        new("MeasuredOverbreakRightWall_m", "MeasuredOverbreakRightWall"),
+        new("MeasuredCrownOverbreak_m", "MeasuredCrownOverbreak"),
+        new("UnderbreakObserved"),
+        new("ContourQuality"),
+        new("Fragmentation"),
+        new("ReblastRequired"),
+        new("AdditionalSupportRequired"),
+        new("PPVMeasured_mm_s", "PPVMeasured"),
+        new("WaterConditionAfterBlast"),
+        new("VerifiedBy"),
+        new("VerificationDate"),
+        new("DataQuality"),
+        new("DataQualityNotes"),
+        new("AbnormalEvent"),
+        new("AbnormalEventNotes"),
+        new("TunnelDriveAzimuth_deg", "TunnelDriveAzimuthDeg"),
+        new("DominantDipDirection_deg", "DominantDipDirectionDeg"),
+        new("DominantDipAngle_deg", "DominantDipAngleDeg"),
+        new("StrikeRelationToTunnel"),
+        new("DipClass"),
+        new("VulnerableSide"),
+        new("AppliedPullFactor"),
+        new("AppliedOverbreakFactor"),
+        new("AppliedCutChargeFactor"),
+        new("AppliedStopingChargeFactor"),
+        new("AppliedContourChargeFactor"),
+        new("AppliedContourSpacingFactor"),
+        new("FieldRemarks"),
+        new("IssuedExplosive_kg", "IssuedExplosiveKg"),
+        new("UsedExplosive_kg", "UsedExplosiveKg"),
+        new("ReturnedExplosive_kg", "ReturnedExplosiveKg"),
+        new("IssuedDetonatorsElectric"),
+        new("UsedDetonatorsElectric"),
+        new("ReturnedDetonatorsElectric"),
+        new("IssuedDetonatorsNonElectric"),
+        new("UsedDetonatorsNonElectric"),
+        new("ReturnedDetonatorsNonElectric"),
+        new("ActualDetonatingCordLength_m", "ActualDetonatingCordLengthM")
+    ];
+
+    // A file without one of these columns is refused; an empty or bad cell in one of them skips the row.
+    private static readonly string[] RequiredColumns = ["BlastDate", "ActualAdvance_m"];
+
+    private static readonly string[] Header = [.. Columns.Select(c => c.Name)];
+
+    public static string BuildString(IEnumerable<FieldResult> results, Func<FieldResult, string>? qualitySelector = null)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine(string.Join(",", Header));
+        foreach (FieldResult result in results)
+        {
+            sb.AppendLine(string.Join(",", [
+                result.BlastRoundId.ToString(CultureInfo.InvariantCulture),
+                Csv(result.BlastDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                Csv(result.FaceId),
+                Csv(result.Chainage),
+                Csv(result.ContractorCrew),
+                Csv(result.Shift),
+                Csv(result.DrillJumboType),
+                result.NumberOfBooms.ToString(CultureInfo.InvariantCulture),
+                Csv(result.HoleMarkingMethod),
+                F(result.DrillingAccuracyRating, 2),
+                F(result.AverageHoleDeviation, 3),
+                F(result.DrillingTimeHours, 2),
+                F(result.ChargingTimeHours, 2),
+                F(result.VentilationTimeHours, 2),
+                F(result.MuckingTimeHours, 2),
+                F(result.SupportTimeHours, 2),
+                F(result.TotalCycleTimeHours, 2),
+                F(result.PlannedAdvance, 3),
+                F(result.ActualAdvance, 3),
+                F(result.PullEfficiency, 4),
+                F(result.MeasuredOverbreak, 3),
+                F(result.MeasuredOverbreakLeftWall, 3),
+                F(result.MeasuredOverbreakRightWall, 3),
+                F(result.MeasuredCrownOverbreak, 3),
+                result.UnderbreakObserved ? "TRUE" : "FALSE",
+                Csv(result.ContourQualityRating.ToString()),
+                Csv(result.FragmentationRating.ToString()),
+                result.ReblastRequired ? "TRUE" : "FALSE",
+                result.AdditionalSupportRequired ? "TRUE" : "FALSE",
+                F(result.PPVMeasured, 3),
+                Csv(result.WaterConditionAfterBlast),
+                Csv(result.VerifiedBy),
+                Csv(result.VerificationDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""),
+                Csv(qualitySelector?.Invoke(result) ?? ""),
+                "",
+                result.AbnormalEvent ? "TRUE" : "FALSE",
+                Csv(result.AbnormalEventNotes),
+                F(result.TunnelDriveAzimuthDeg, 1),
+                F(result.DominantDipDirectionDeg, 1),
+                F(result.DominantDipAngleDeg, 1),
+                Csv(result.StrikeRelationToTunnel),
+                Csv(result.DipClass),
+                Csv(result.VulnerableSide),
+                F(result.AppliedPullFactor, 3),
+                F(result.AppliedOverbreakFactor, 3),
+                F(result.AppliedCutChargeFactor, 3),
+                F(result.AppliedStopingChargeFactor, 3),
+                F(result.AppliedContourChargeFactor, 3),
+                F(result.AppliedContourSpacingFactor, 3),
+                Csv(result.FieldRemarks),
+                F(result.IssuedExplosiveKg, 2),
+                F(result.UsedExplosiveKg, 2),
+                F(result.ReturnedExplosiveKg, 2),
+                result.IssuedDetonatorsElectric.ToString(CultureInfo.InvariantCulture),
+                result.UsedDetonatorsElectric.ToString(CultureInfo.InvariantCulture),
+                result.ReturnedDetonatorsElectric.ToString(CultureInfo.InvariantCulture),
+                result.IssuedDetonatorsNonElectric.ToString(CultureInfo.InvariantCulture),
+                result.UsedDetonatorsNonElectric.ToString(CultureInfo.InvariantCulture),
+                result.ReturnedDetonatorsNonElectric.ToString(CultureInfo.InvariantCulture),
+                F(result.ActualDetonatingCordLengthM, 1)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static CsvImportResult<FieldResult> ParseStringWithErrors(string csv) =>
+        CsvImporter.Run(csv, Columns, RequiredColumns, (row, next) =>
+        {
+            FieldResult result = new()
+            {
+                BlastRoundId = row.Int("BlastRoundId", next),
+                BlastDate = row.Date("BlastDate", default),
+                FaceId = row.Text("FaceId"),
+                Chainage = row.Text("Chainage"),
+                ContractorCrew = row.Text("ContractorCrew"),
+                Shift = row.Text("Shift"),
+                DrillJumboType = row.Text("DrillJumboType"),
+                NumberOfBooms = row.Int("NumberOfBooms", 0),
+                HoleMarkingMethod = row.Text("HoleMarkingMethod"),
+                DrillingAccuracyRating = row.Double("DrillingAccuracyRating", 0),
+                AverageHoleDeviation = row.Double("AverageHoleDeviation", 0),
+                DrillingTimeHours = row.Double("DrillingTime_h", 0),
+                ChargingTimeHours = row.Double("ChargingTime_h", 0),
+                VentilationTimeHours = row.Double("VentilationTime_h", 0),
+                MuckingTimeHours = row.Double("MuckingTime_h", 0),
+                SupportTimeHours = row.Double("SupportTime_h", 0),
+                PlannedAdvance = row.Double("PlannedAdvance_m", 0),
+                ActualAdvance = row.Double("ActualAdvance_m", 0),
+                PullEfficiency = row.Double("PullEfficiency", 0),
+                MeasuredOverbreak = row.Double("MeasuredOverbreak_m", 0),
+                MeasuredOverbreakLeftWall = row.Double("MeasuredOverbreakLeftWall_m", 0),
+                MeasuredOverbreakRightWall = row.Double("MeasuredOverbreakRightWall_m", 0),
+                MeasuredCrownOverbreak = row.Double("MeasuredCrownOverbreak_m", 0),
+                UnderbreakObserved = row.Bool("UnderbreakObserved"),
+                ContourQualityRating = row.Enum("ContourQuality", PerimeterQuality.Fair),
+                FragmentationRating = row.Enum("Fragmentation", FragmentationQuality.Medium),
+                ReblastRequired = row.Bool("ReblastRequired"),
+                AdditionalSupportRequired = row.Bool("AdditionalSupportRequired"),
+                PPVMeasured = row.Double("PPVMeasured_mm_s", 0),
+                WaterConditionAfterBlast = row.Text("WaterConditionAfterBlast"),
+                VerifiedBy = row.Text("VerifiedBy"),
+                VerificationDate = row.NullableDate("VerificationDate"),
+                AbnormalEvent = row.Bool("AbnormalEvent"),
+                AbnormalEventNotes = row.Text("AbnormalEventNotes"),
+                TunnelDriveAzimuthDeg = row.Double("TunnelDriveAzimuth_deg", 0),
+                DominantDipDirectionDeg = row.Double("DominantDipDirection_deg", double.NaN),
+                DominantDipAngleDeg = row.Double("DominantDipAngle_deg", double.NaN),
+                StrikeRelationToTunnel = row.Text("StrikeRelationToTunnel"),
+                DipClass = row.Text("DipClass"),
+                VulnerableSide = row.Text("VulnerableSide"),
+                AppliedPullFactor = row.Double("AppliedPullFactor", 1.0),
+                AppliedOverbreakFactor = row.Double("AppliedOverbreakFactor", 1.0),
+                AppliedCutChargeFactor = row.Double("AppliedCutChargeFactor", 1.0),
+                AppliedStopingChargeFactor = row.Double("AppliedStopingChargeFactor", 1.0),
+                AppliedContourChargeFactor = row.Double("AppliedContourChargeFactor", 1.0),
+                AppliedContourSpacingFactor = row.Double("AppliedContourSpacingFactor", 1.0),
+                FieldRemarks = row.Text("FieldRemarks"),
+                IssuedExplosiveKg = row.Double("IssuedExplosive_kg", 0),
+                UsedExplosiveKg = row.Double("UsedExplosive_kg", 0),
+                ReturnedExplosiveKg = row.Double("ReturnedExplosive_kg", 0),
+                IssuedDetonatorsElectric = row.Int("IssuedDetonatorsElectric", 0),
+                UsedDetonatorsElectric = row.Int("UsedDetonatorsElectric", 0),
+                ReturnedDetonatorsElectric = row.Int("ReturnedDetonatorsElectric", 0),
+                IssuedDetonatorsNonElectric = row.Int("IssuedDetonatorsNonElectric", 0),
+                UsedDetonatorsNonElectric = row.Int("UsedDetonatorsNonElectric", 0),
+                ReturnedDetonatorsNonElectric = row.Int("ReturnedDetonatorsNonElectric", 0),
+                ActualDetonatingCordLengthM = row.Double("ActualDetonatingCordLength_m", 0)
+            };
+            if (result.PullEfficiency <= 0 && result.PlannedAdvance > 0) result.PullEfficiency = result.ActualAdvance / result.PlannedAdvance;
+            return result;
+        });
+
+    /// <summary>Rows only. A file that lacks a required column throws; a file with any bad row throws - use ParseStringWithErrors for the row-by-row report.</summary>
+    public static List<FieldResult> ParseString(string csv) => CsvImporter.RowsOrThrow(ParseStringWithErrors(csv));
+
+    public static void Write(string path, IEnumerable<FieldResult> results, Func<FieldResult, string>? qualitySelector = null, BlastDesign? design = null) => OutputStamp.WriteCsv(path, BuildString(results, qualitySelector), design);
+
+    public static CsvImportResult<FieldResult> ReadWithErrors(string path) => ParseStringWithErrors(File.ReadAllText(path, Encoding.UTF8));
+
+    public static List<FieldResult> Read(string path) => ParseString(File.ReadAllText(path, Encoding.UTF8));
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public sealed record LearningQualityRow(
+    int BlastRoundId,
+    string Chainage,
+    DateTime BlastDate,
+    DataQualityGrade Quality,
+    bool UsedForCalibration,
+    string MissingItems,
+    string Explanation,
+    double PlannedAdvance,
+    double ActualAdvance,
+    double PullEfficiency,
+    double MeasuredOverbreak,
+    string RockClass,
+    RockType RockType,
+    WeatheringGrade WeatheringGrade,
+    CutMethod CutMethod,
+    DrillingEquipment DrillingEquipment,
+    double PlannedSpecificCharge,
+    int TotalHoleCount,
+    int WarningCount);
+
+public static class LearningQualityCsvExporter
+{
+    public static IReadOnlyList<LearningQualityRow> BuildRows(BlastDesign design, IEnumerable<FieldResult> results)
+    {
+        List<LearningQualityRow> rows = [];
+        foreach (FieldResult result in results.OrderBy(r => r.BlastDate).ThenBy(r => r.BlastRoundId))
+        {
+            List<string> missing = MissingItems(design, result);
+            DataQualityGrade quality = Score(design, result, missing);
+            double planned = result.PlannedAdvance > 0 ? result.PlannedAdvance : design.Input.Advance;
+            double pull = result.PullEfficiency > 0 ? result.PullEfficiency : result.ActualAdvance / Math.Max(0.01, planned);
+            rows.Add(new LearningQualityRow(
+                result.BlastRoundId,
+                string.IsNullOrWhiteSpace(result.Chainage) ? design.Input.Chainage : result.Chainage,
+                result.BlastDate,
+                quality,
+                quality is DataQualityGrade.A or DataQualityGrade.B or DataQualityGrade.C,
+                missing.Count == 0 ? "-" : string.Join("; ", missing),
+                Explain(result, quality, missing),
+                planned,
+                result.ActualAdvance,
+                pull,
+                result.MeasuredOverbreak,
+                RockClass(design),
+                design.Input.RockType,
+                design.Input.WeatheringGrade,
+                design.CutMethodUsed,
+                design.Input.DrillingEquipment,
+                design.SpecificCharge,
+                design.TotalHoles,
+                design.Warnings.Count));
+        }
+        return rows;
+    }
+
+    public static string BuildString(BlastDesign design, IEnumerable<FieldResult> results)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine("BlastRoundId,Chainage,BlastDate,QualityGrade,UsedForCalibration,MissingItems,Explanation,PlannedAdvance_m,ActualAdvance_m,PullEfficiency,MeasuredOverbreak_m,RockClass,RockType,WeatheringGrade,CutMethod,DrillingEquipment,PlannedSpecificCharge_kg_m3,TotalHoleCount,WarningCount");
+        foreach (LearningQualityRow row in BuildRows(design, results))
+        {
+            sb.AppendLine(string.Join(",", [
+                row.BlastRoundId.ToString(CultureInfo.InvariantCulture),
+                Csv(row.Chainage),
+                row.BlastDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                row.Quality.ToString(),
+                row.UsedForCalibration ? "TRUE" : "FALSE",
+                Csv(row.MissingItems),
+                Csv(row.Explanation),
+                F(row.PlannedAdvance, 3),
+                F(row.ActualAdvance, 3),
+                F(row.PullEfficiency, 4),
+                F(row.MeasuredOverbreak, 3),
+                Csv(row.RockClass),
+                row.RockType.ToString(),
+                row.WeatheringGrade.ToString(),
+                row.CutMethod.ToString(),
+                row.DrillingEquipment.ToString(),
+                F(row.PlannedSpecificCharge, 3),
+                row.TotalHoleCount.ToString(CultureInfo.InvariantCulture),
+                row.WarningCount.ToString(CultureInfo.InvariantCulture)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static void Write(string path, BlastDesign design, IEnumerable<FieldResult> results) =>
+        OutputStamp.WriteCsv(path, BuildString(design, results), design);
+
+    private static DataQualityGrade Score(BlastDesign design, FieldResult result, IReadOnlyCollection<string> missing)
+    {
+        if (result.AbnormalEvent) return DataQualityGrade.X;
+        if (result.ActualAdvance <= 0 || (result.PlannedAdvance <= 0 && design.Input.Advance <= 0)) return DataQualityGrade.X;
+        if (string.IsNullOrWhiteSpace(result.VerifiedBy) || result.VerificationDate is null) return DataQualityGrade.D;
+        return missing.Count switch
+        {
+            0 => DataQualityGrade.A,
+            1 => DataQualityGrade.B,
+            2 => DataQualityGrade.C,
+            _ => DataQualityGrade.D
+        };
+    }
+
+    private static List<string> MissingItems(BlastDesign design, FieldResult result)
+    {
+        List<string> missing = [];
+        if (design.Input.RMR <= 0 && design.Input.QValue <= 0) missing.Add("rock mass class");
+        if (result.MeasuredOverbreak <= 0) missing.Add("measured overbreak");
+        if (design.TotalHoles <= 0) missing.Add("design hole count");
+        if (string.IsNullOrWhiteSpace(result.Shift)) missing.Add("shift");
+        if (string.IsNullOrWhiteSpace(result.DrillJumboType)) missing.Add("drill rig");
+        if (string.IsNullOrWhiteSpace(result.HoleMarkingMethod)) missing.Add("hole marking method");
+        if (result.AverageHoleDeviation <= 0 && result.DrillingAccuracyRating <= 0) missing.Add("drilling accuracy");
+        if (result.TotalCycleTimeHours <= 0) missing.Add("cycle time");
+        return missing;
+    }
+
+    private static string Explain(FieldResult result, DataQualityGrade quality, IReadOnlyCollection<string> missing)
+    {
+        if (result.AbnormalEvent) return "Excluded: abnormal event";
+        if (result.ActualAdvance <= 0) return "Excluded: missing actual advance";
+        if (string.IsNullOrWhiteSpace(result.VerifiedBy) || result.VerificationDate is null) return "Low quality: not verified";
+        return quality == DataQualityGrade.A ? "Complete verified record" : "Missing " + string.Join(", ", missing);
+    }
+
+    private static string RockClass(BlastDesign design)
+    {
+        if (design.Input.QValue > 0) return design.Input.QValue switch { < 1 => "Q < 1", < 4 => "Q 1-4", < 10 => "Q 4-10", _ => "Q > 10" };
+        return design.Input.RMR switch { < 40 => "RMR < 40", < 60 => "RMR 40-60", _ => "RMR > 60" };
+    }
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public sealed record LearningFeatureRow(
+    string ProjectName,
+    string TunnelName,
+    string Chainage,
+    GeometryType GeometryType,
+    double FaceArea,
+    RockType RockType,
+    WeatheringGrade WeatheringGrade,
+    double RQD,
+    double RMR,
+    double QValue,
+    GroundwaterCondition GroundwaterCondition,
+    CutMethod CutMethod,
+    ExcavationMethod ExcavationMethod,
+    DrillingEquipment DrillingEquipment,
+    double PlannedAdvance,
+    double PlannedSpecificDrilling,
+    double PlannedSpecificCharge,
+    int TotalHoleCount,
+    int WarningCount,
+    double AppliedPullFactor,
+    double AppliedOverbreakFactor,
+    double AppliedContourChargeFactor,
+    double AppliedContourSpacingFactor);
+
+public static class LearningFeatureCsvExporter
+{
+    public static LearningFeatureRow BuildRow(BlastDesign design) => new(
+        design.Input.ProjectName,
+        design.Input.TunnelName,
+        design.Input.Chainage,
+        design.Input.GeometryType,
+        design.FaceArea,
+        design.Input.RockType,
+        design.Input.WeatheringGrade,
+        design.Input.RQD,
+        design.Input.RMR,
+        design.Input.QValue,
+        design.Input.Groundwater,
+        design.CutMethodUsed,
+        design.Input.ExcavationMethod,
+        design.Input.DrillingEquipment,
+        design.Input.Advance,
+        design.SpecificDrilling,
+        design.SpecificCharge,
+        design.TotalHoles,
+        design.Warnings.Count,
+        design.GeologyBasis.StructuralAdjustment.PullFactor,
+        design.GeologyBasis.StructuralAdjustment.OverbreakFactor,
+        design.GeologyBasis.ContourChargeCorrectionFactor,
+        design.GeologyBasis.ContourSpacingCorrectionFactor);
+
+    public static string BuildString(BlastDesign design)
+    {
+        LearningFeatureRow row = BuildRow(design);
+        StringBuilder sb = new();
+        sb.AppendLine("ProjectName,TunnelName,Chainage,GeometryType,FaceArea_m2,RockType,WeatheringGrade,RQD,RMR,QValue,GroundwaterCondition,CutMethod,ExcavationMethod,DrillingEquipment,PlannedAdvance_m,PlannedSpecificDrilling_m_m3,PlannedSpecificCharge_kg_m3,TotalHoleCount,WarningCount,AppliedPullFactor,AppliedOverbreakFactor,AppliedContourChargeFactor,AppliedContourSpacingFactor");
+        sb.AppendLine(string.Join(",", [
+            Csv(row.ProjectName),
+            Csv(row.TunnelName),
+            Csv(row.Chainage),
+            row.GeometryType.ToString(),
+            F(row.FaceArea),
+            row.RockType.ToString(),
+            row.WeatheringGrade.ToString(),
+            F(row.RQD, 1),
+            F(row.RMR, 1),
+            F(row.QValue, 3),
+            row.GroundwaterCondition.ToString(),
+            row.CutMethod.ToString(),
+            row.ExcavationMethod.ToString(),
+            row.DrillingEquipment.ToString(),
+            F(row.PlannedAdvance),
+            F(row.PlannedSpecificDrilling),
+            F(row.PlannedSpecificCharge),
+            row.TotalHoleCount.ToString(CultureInfo.InvariantCulture),
+            row.WarningCount.ToString(CultureInfo.InvariantCulture),
+            F(row.AppliedPullFactor, 3),
+            F(row.AppliedOverbreakFactor, 3),
+            F(row.AppliedContourChargeFactor, 3),
+            F(row.AppliedContourSpacingFactor, 3)
+        ]));
+        return sb.ToString();
+    }
+
+    public static void Write(string path, BlastDesign design) =>
+        OutputStamp.WriteCsv(path, BuildString(design), design);
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class ExplosiveCsvExporter
+{
+    private static readonly CsvColumn[] Columns =
+    [
+        new("Id"),
+        new("Manufacturer"),
+        new("ProductName"),
+        new("ExplosiveType"),
+        new("Density_kg_m3", "Density"),
+        new("CartridgeDiameter_mm", "CartridgeDiameter"),
+        new("CartridgeLength_mm", "CartridgeLength"),
+        new("CartridgeMass_kg", "CartridgeMass"),
+        new("VOD_m_s", "VOD"),
+        new("SpecificEnergy_MJ_kg", "SpecificEnergy"),
+        new("GasVolume_L_kg", "GasVolume"),
+        new("RWS_pct", "RWS"),
+        new("RBS_pct", "RBS"),
+        new("WaterResistance"),
+        new("FumesClass"),
+        new("WetHoleSuitable"),
+        new("UndergroundSuitable"),
+        new("DatasheetReference"),
+        new("DatasheetDate"),
+        new("VerificationStatus"),
+        new("IsUserDefined"),
+        new("Notes"),
+        // DAT-9: the remaining fields of EXPLOSIVE_DATABASE_STANDARD.md and the audit fields. Optional on import.
+        new("CriticalDiameter_mm", "CriticalDiameterMm"),
+        new("MinHoleDiameter_mm", "MinHoleDiameterMm"),
+        new("ShelfLifeAndStorage"),
+        new("Supplier"),
+        new("CountryOfManufacture"),
+        new("DatasheetRevision"),
+        new("EnteredBy"),
+        new("EnteredOn"),
+        new("CheckedBy")
+    ];
+
+    // A file without one of these columns is refused; an empty or bad cell in one of them skips the row.
+    private static readonly string[] RequiredColumns = ["ProductName", "ExplosiveType", "Density_kg_m3", "CartridgeDiameter_mm", "VOD_m_s", "SpecificEnergy_MJ_kg", "RWS_pct"];
+
+    private static readonly string[] Header = [.. Columns.Select(c => c.Name)];
+
+    public static string BuildString(IEnumerable<ExplosiveProduct> products)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine(string.Join(",", Header));
+        foreach (ExplosiveProduct p in products)
+        {
+            sb.AppendLine(string.Join(",", [
+                p.Id.ToString(CultureInfo.InvariantCulture),
+                Csv(p.Manufacturer),
+                Csv(p.ProductName),
+                Csv(p.ExplosiveType.ToString()),
+                F(p.Density),
+                F(p.CartridgeDiameter),
+                F(p.CartridgeLength),
+                F(p.CartridgeMass, 4),
+                F(p.VOD),
+                F(p.SpecificEnergy, 3),
+                F(p.GasVolume),
+                F(p.RWS),
+                F(p.RBS),
+                Csv(p.WaterResistance.ToString()),
+                Csv(p.FumesClass),
+                p.WetHoleSuitable ? "TRUE" : "FALSE",
+                p.UndergroundSuitable ? "TRUE" : "FALSE",
+                Csv(p.DatasheetReference),
+                Csv(p.DatasheetDate),
+                Csv(p.VerificationStatus.ToString()),
+                p.IsUserDefined ? "TRUE" : "FALSE",
+                Csv(p.Notes),
+                F(p.CriticalDiameterMm),
+                F(p.MinHoleDiameterMm),
+                Csv(p.ShelfLifeAndStorage),
+                Csv(p.Supplier),
+                Csv(p.CountryOfManufacture),
+                Csv(p.DatasheetRevision),
+                Csv(p.EnteredBy),
+                Csv(p.EnteredOn),
+                Csv(p.CheckedBy)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static CsvImportResult<ExplosiveProduct> ParseStringWithErrors(string csv) =>
+        CsvImporter.Run(csv, Columns, RequiredColumns, (row, next) => new ExplosiveProduct
+        {
+            Id = row.Int("Id", next),
+            Manufacturer = row.Text("Manufacturer", "User Defined"),
+            ProductName = row.Text("ProductName"),
+            ExplosiveType = row.Enum("ExplosiveType", ExplosiveType.CartridgeEmulsion),
+            Density = row.Double("Density_kg_m3", 0),
+            CartridgeDiameter = row.Double("CartridgeDiameter_mm", 0),
+            CartridgeLength = row.Double("CartridgeLength_mm", 250),
+            CartridgeMass = row.Double("CartridgeMass_kg", 0.25),
+            VOD = row.Double("VOD_m_s", 0),
+            SpecificEnergy = row.Double("SpecificEnergy_MJ_kg", 0),
+            GasVolume = row.Double("GasVolume_L_kg", 900),
+            RWS = row.Double("RWS_pct", 0),
+            RBS = row.Double("RBS_pct", 100),
+            WaterResistance = row.Enum("WaterResistance", WaterResistance.Good),
+            FumesClass = row.Text("FumesClass", "Check datasheet"),
+            WetHoleSuitable = row.Bool("WetHoleSuitable"),
+            UndergroundSuitable = row.Bool("UndergroundSuitable"),
+            DatasheetReference = row.Text("DatasheetReference", "Imported CSV"),
+            DatasheetDate = row.Text("DatasheetDate"),
+            VerificationStatus = row.Enum("VerificationStatus", VerificationStatus.UserDefined),
+            IsUserDefined = row.Bool("IsUserDefined"),
+            Notes = row.Text("Notes"),
+            CriticalDiameterMm = row.Double("CriticalDiameter_mm", 0),
+            MinHoleDiameterMm = row.Double("MinHoleDiameter_mm", 0),
+            ShelfLifeAndStorage = row.Text("ShelfLifeAndStorage"),
+            Supplier = row.Text("Supplier"),
+            CountryOfManufacture = row.Text("CountryOfManufacture"),
+            DatasheetRevision = row.Text("DatasheetRevision"),
+            EnteredBy = row.Text("EnteredBy"),
+            EnteredOn = row.Text("EnteredOn"),
+            CheckedBy = row.Text("CheckedBy")
+        });
+
+    /// <summary>Rows only. A file that lacks a required column throws; a file with any bad row throws - use ParseStringWithErrors for the row-by-row report.</summary>
+    public static List<ExplosiveProduct> ParseString(string csv) => CsvImporter.RowsOrThrow(ParseStringWithErrors(csv));
+
+    public static void Write(string path, IEnumerable<ExplosiveProduct> products, BlastDesign? design = null) => OutputStamp.WriteCsv(path, BuildString(products), design);
+
+    public static CsvImportResult<ExplosiveProduct> ReadWithErrors(string path) => ParseStringWithErrors(File.ReadAllText(path, Encoding.UTF8));
+
+    public static List<ExplosiveProduct> Read(string path) => ParseString(File.ReadAllText(path, Encoding.UTF8));
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class NepalRockUnitCsvExporter
+{
+    private static readonly CsvColumn[] Columns =
+    [
+        new("Id"),
+        new("GeologicalUnit"),
+        new("RockType"),
+        new("WeatheringGrade"),
+        new("UCS_MPa", "UCS"),
+        new("RMR"),
+        new("QValue"),
+        new("RQD_pct", "RQD"),
+        new("JointSpacing_m", "JointSpacing"),
+        new("Groundwater"),
+        new("IsFoliated"),
+        new("SqueezingRisk"),
+        new("SourceReference"),
+        new("Notes")
+    ];
+
+    // A file without one of these columns is refused; an empty or bad cell in one of them skips the row.
+    private static readonly string[] RequiredColumns = ["GeologicalUnit", "RockType", "WeatheringGrade", "UCS_MPa", "RMR", "QValue"];
+
+    private static readonly string[] Header = [.. Columns.Select(c => c.Name)];
+
+    public static string BuildString(IEnumerable<NepalRockUnit> units)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine(string.Join(",", Header));
+        foreach (NepalRockUnit u in units)
+        {
+            sb.AppendLine(string.Join(",", [
+                u.Id.ToString(CultureInfo.InvariantCulture),
+                Csv(u.GeologicalUnit),
+                Csv(u.RockType.ToString()),
+                Csv(u.WeatheringGrade.ToString()),
+                F(u.UCS),
+                F(u.RMR),
+                F(u.QValue, 3),
+                F(u.RQD),
+                F(u.JointSpacing, 3),
+                Csv(u.Groundwater.ToString()),
+                u.IsFoliated ? "TRUE" : "FALSE",
+                u.SqueezingRisk ? "TRUE" : "FALSE",
+                Csv(u.SourceReference),
+                Csv(u.Notes)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static CsvImportResult<NepalRockUnit> ParseStringWithErrors(string csv) =>
+        CsvImporter.Run(csv, Columns, RequiredColumns, (row, next) => new NepalRockUnit
+        {
+            Id = row.Int("Id", next),
+            GeologicalUnit = row.Text("GeologicalUnit"),
+            RockType = row.Enum("RockType", RockType.Other),
+            WeatheringGrade = row.Enum("WeatheringGrade", WeatheringGrade.SlightlyWeathered),
+            UCS = row.Double("UCS_MPa", 0),
+            RMR = row.Double("RMR", 0),
+            QValue = row.Double("QValue", 0),
+            RQD = row.Double("RQD_pct", 0),
+            JointSpacing = row.Double("JointSpacing_m", 0),
+            Groundwater = row.Enum("Groundwater", GroundwaterCondition.Damp),
+            IsFoliated = row.Bool("IsFoliated"),
+            SqueezingRisk = row.Bool("SqueezingRisk"),
+            SourceReference = row.Text("SourceReference", "Imported CSV"),
+            Notes = row.Text("Notes")
+        });
+
+    /// <summary>Rows only. A file that lacks a required column throws; a file with any bad row throws - use ParseStringWithErrors for the row-by-row report.</summary>
+    public static List<NepalRockUnit> ParseString(string csv) => CsvImporter.RowsOrThrow(ParseStringWithErrors(csv));
+
+    public static void Write(string path, IEnumerable<NepalRockUnit> units, BlastDesign? design = null) => OutputStamp.WriteCsv(path, BuildString(units), design);
+
+    public static CsvImportResult<NepalRockUnit> ReadWithErrors(string path) => ParseStringWithErrors(File.ReadAllText(path, Encoding.UTF8));
+
+    public static List<NepalRockUnit> Read(string path) => ParseString(File.ReadAllText(path, Encoding.UTF8));
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class HtmlReportExporter
+{
+    public static string BuildString(BlastDesign d)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine($"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{Branding.ProductName} Report</title>");
+        sb.AppendLine("<style>body{font-family:Arial,Helvetica,sans-serif;background:#eef1f4;margin:0;color:#111}.page{background:white;max-width:1100px;margin:18px auto;padding:28px;box-shadow:0 2px 14px #0002}h1{margin:0 0 4px}h2{font-size:15px;margin-top:24px;border-bottom:1px solid #bbb;padding-bottom:5px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border:1px solid #c8ced6;padding:5px 7px}th{background:#e8ecef}.warn{background:#fff8df;border:1px solid #c18b00;padding:10px;margin-top:16px}.small{color:#555;font-size:12px}.stamp{background:#b3261e;color:white;font-weight:bold;font-size:20px;text-align:center;padding:8px;margin-bottom:14px}.mark{position:fixed;top:38%;left:0;width:100%;text-align:center;font-size:130px;font-weight:bold;color:#b3261e;opacity:0.13;transform:rotate(-30deg);pointer-events:none}</style></head><body><main class=\"page\">");
+        string stamp = OutputStamp.Watermark(d);
+        if (stamp.Length > 0) sb.AppendLine($"<div class=\"stamp\">{H(stamp)}</div><div class=\"mark\">{H(stamp)}</div>");
+        sb.AppendLine($"<h1>{Branding.ProductName}</h1><div class=\"small\">{Branding.Tagline} report</div>");
+        sb.AppendLine($"<div class=\"small\"><strong>Design method:</strong> {H(BlastDesignMethodCatalog.DesignModelLine(d))}</div>");
+        sb.AppendLine("<h2>Project</h2>" + Table([
+            ["Project", d.Input.ProjectName, "Tunnel/Shaft", d.Input.TunnelName],
+            ["Chainage", d.Input.Chainage, "Drawing", d.Input.DrawingNo + " Rev. " + d.Input.Revision],
+            ["Prepared by", d.Input.PreparedBy, "Checked by", d.Input.CheckedBy],
+            ["Approved by", DesignApproval.ApproverText(d), "Design status", DesignApproval.StatusText(d)],
+            ["0 Chainage XYZ", $"{F(d.Input.OriginX)}, {F(d.Input.OriginY)}, {F(d.Input.OriginZ)}", "Face Centre XYZ", $"{F(d.Input.FaceCenterX())}, {F(d.Input.FaceCenterY())}, {F(d.Input.FaceCenterZ())}"],
+            ["Azimuth", F(d.Input.AzimuthDegrees) + " deg", "Gradient", F(d.Input.GradientPercent) + "%"]
+        ]));
+        sb.AppendLine("<h2>Design Basis</h2>" + Table([
+            ["Geometry", d.Input.GeometryType.ToString(), "Area", F(d.FaceArea,2) + " m2"],
+            ["Advance", F(d.Input.Advance,2) + " m", "Excavation Volume", F(d.ExcavationVolume,2) + " m3"],
+            ["Rock", d.Input.RockType.ToString(), "RMR / Q", $"{F(d.Input.RMR,0)} / {F(d.Input.QValue,2)}"],
+            ["Equipment", d.Input.DrillingEquipment.ToString(), "Cut Method", BlastDesignMethodCatalog.DisplayCut(d.CutMethodUsed)],
+            ["Blast design method", d.Input.BlastDesignMethod.ToString(), "Method basis", MethodBasis(d.Input.BlastDesignMethod)],
+            ["Supported cuts by method", BlastDesignMethodCatalog.SupportedCutsText(d.Input.BlastDesignMethod), "Selected cut support", BlastDesignMethodCatalog.SupportsCut(d.Input.BlastDesignMethod, d.CutMethodUsed) ? "Supported" : "Not supported"],
+            ["Geology model", d.GeologyBasis.ProfileName, "Input model", d.GeologyBasis.SourceInputModel],
+            ["Blastability", d.GeologyBasis.BlastabilityClass, "Confidence", d.GeologyBasis.ConfidenceScore.ToString("P0", CultureInfo.InvariantCulture)],
+            ["Pull / overbreak risk", $"{d.GeologyBasis.PullRiskClass} / {d.GeologyBasis.OverbreakRiskClass}", "Vulnerable side", string.IsNullOrWhiteSpace(d.GeologyBasis.StructuralAdjustment.VulnerableSide) ? "-" : d.GeologyBasis.StructuralAdjustment.VulnerableSide],
+            ["Structural correction factors", $"cut {F(d.GeologyBasis.CutChargeCorrectionFactor,2)}, stoping {F(d.GeologyBasis.StopingChargeCorrectionFactor,2)}, contour {F(d.GeologyBasis.ContourChargeCorrectionFactor,2)}", "Contour spacing / round length", $"{F(d.GeologyBasis.ContourSpacingCorrectionFactor,2)} / {F(d.GeologyBasis.RoundLengthCorrectionFactor,2)}"],
+            ["Lookout toe offset", F(d.LookoutAngleResult.ToeOffsetM,3) + " m", "Max recommended advance", F(d.DrillingLengthLimit.MaximumRecommendedAdvance,2) + " m"],
+            ["Explosive", d.Input.HasZonePlan() ? d.Input.ZoneProductSummary(p => p.Manufacturer + " - " + ProductStatus.NameWithStatus(p)) : d.Input.ExplosiveSnapshot.Manufacturer + " - " + ProductStatus.NameWithStatus(d.Input.ExplosiveSnapshot), "Detonator", d.Input.DetonatorSystem.ToString()]
+        ]));
+        sb.AppendLine("<h2>Summary</h2>" + Table([
+            ["Total holes", d.TotalHoles.ToString(CultureInfo.InvariantCulture), "Total drilling", F(d.TotalDrillingMetres,1) + " m"],
+            ["Total explosive", F(d.TotalExplosiveKg,1) + " kg", "Specific charge", F(d.SpecificCharge,2) + " kg/m3"],
+            ["Specific drilling", F(d.SpecificDrilling,2) + " m/m3", "Max charge per delay", F(d.MaxChargePerDelayActual,2) + " kg"],
+            ["Specific hole", F(d.SpecificHole,3) + " hole/m3", "Charge concentration", F(d.ChargeConcentration,3) + " kg/m"],
+            ["Estimated PPV", F(d.PpvEstimate,2) + " mm/s", "PPV limit", F(d.PpvLimit,1) + " mm/s"],
+            ["Vibration basis", $"R={F(d.Input.VibrationDistance,1)} m, K={F(d.Input.PpvSiteConstantK,0)}, alpha={F(d.Input.PpvAttenuationAlpha,2)}", "Warnings", d.Warnings.Count.ToString(CultureInfo.InvariantCulture)]
+        ]));
+        sb.AppendLine("<h2>Cut Recommendation</h2>" + CutRecommendation(d));
+        sb.AppendLine("<h2>Engineering Blast Parameter Schedule</h2>" + BlastParameterSchedule(d));
+        sb.AppendLine("<h2>Cut Design Stages</h2>" + CutStageDetails(d));
+        sb.AppendLine("<h2>Zone Output Details</h2>" + ZoneOutputDetails(d));
+        sb.AppendLine("<h2>Hole Group Summary</h2>" + GroupSummary(d));
+        sb.AppendLine("<h2>Charge Combinations</h2>" + ChargeCombinations(d));
+        sb.AppendLine("<h2>Firing Delay Review</h2>" + DelayReview(d));
+        sb.AppendLine("<h2>Field Material and Approval Record</h2>" + FieldMaterialRecord(d));
+        sb.AppendLine("<h2>Drillhole Schedule</h2>" + Schedule(d));
+        sb.AppendLine("<h2>Formula Trace (Design Audit)</h2>" + MethodTraceTable(d));
+        sb.AppendLine("<h2>Warnings</h2><ul>");
+        foreach (DesignWarning warning in d.Warnings) sb.AppendLine($"<li><strong>{H(warning.Code)}</strong> [{warning.Severity}] {H(warning.Message)} {H(warning.Recommendation)}</li>");
+        sb.AppendLine("</ul><div class=\"warn\">" + string.Join("<br>", OutputStamp.Lines(d).Select(H)) + "</div></main></body></html>");
+        return sb.ToString();
+    }
+
+    public static void Write(string path, BlastDesign design) => File.WriteAllText(path, BuildString(design), Encoding.UTF8);
+
+    private static string Schedule(BlastDesign d)
+    {
+        List<string[]> rows = [["HoleID","Group","Collar X","Collar Y","Bottom X","Bottom Y","Bottom advance","Collar Real X","Collar Real Y","Collar Real Z","Bottom Real X","Bottom Real Y","Bottom Real Z","Length","Dia","Angle","Charge","Comb","Bottom kg","Column kg","Bottom len","Column len","Bottom cartridges","Column cartridges","Delay","Time ms","Detonator","Interval no.","Remarks","Manual"]];
+        rows.AddRange(d.Pattern.Holes.Select(h => new[] { h.HoleId, h.Group.ToString(), F(h.X), F(h.Y), F(h.BottomX), F(h.BottomY), F(h.BottomAdvance), F(h.RealX), F(h.RealY), F(h.RealZ), F(h.BottomRealX), F(h.BottomRealY), F(h.BottomRealZ), F(h.Length,2), F(h.Diameter,0), F(h.Angle,1), F(h.ChargeKg,2), h.ChargeCombinationId, F(h.BottomChargeKg,2), F(h.ColumnChargeKg,2), F(h.BottomChargeLength,2), F(h.ColumnChargeLength,2), F(h.BottomCartridgeCount,1), F(h.ColumnCartridgeCount,1), h.DelayNumber.ToString(CultureInfo.InvariantCulture), F(h.DelayTimeMs,1), DelayReviewCsvExporter.FormatDetonatorLabel(h), h.DetonatorIntervalNumber.ToString(CultureInfo.InvariantCulture), h.Remarks, h.IsManual ? "M" : "" }));
+        return Table(rows);
+    }
+
+    private static string BlastParameterSchedule(BlastDesign d)
+    {
+        List<string[]> rows =
+        [["No.", "Hole zone / stage", "Delay", "Depth m", "Holes", "Explosive", "Cartridge mm", "Cartridges / hole", "Charge / hole kg", "Subtotal kg", "Remarks"]];
+        int sequence = 1;
+        foreach (BlastParameterRow row in EngineeringBlastParameterSchedule.Build(d))
+        {
+            rows.Add([
+                sequence++.ToString(CultureInfo.InvariantCulture),
+                row.Name,
+                row.Delay,
+                F(row.AverageLengthM, 2),
+                row.HoleCount.ToString(CultureInfo.InvariantCulture),
+                row.Explosive,
+                row.Cartridge,
+                row.AverageCartridges > 0 ? F(row.AverageCartridges, 1) : "-",
+                row.AverageChargeKg > 0 ? F(row.AverageChargeKg, 2) : "-",
+                row.TotalChargeKg > 0 ? F(row.TotalChargeKg, 2) : "-",
+                row.Remarks
+            ]);
+        }
+        rows.Add(["", "TOTAL", "", "", d.TotalHoles.ToString(CultureInfo.InvariantCulture), "", "", "", "", F(d.TotalExplosiveKg, 2), $"Area {F(d.FaceArea,2)} m2; advance {F(d.Input.Advance,2)} m; specific charge {F(d.SpecificCharge,2)} kg/m3"]);
+        return Table(rows);
+    }
+
+    private static string ChargeCombinations(BlastDesign d)
+    {
+        List<string[]> rows = [["ID", "Holes", "Groups", "Bottom kg/hole", "Column kg/hole", "Bottom len", "Column len", "Bottom cartridges", "Column cartridges"]];
+        rows.AddRange(d.Pattern.Holes
+            .Where(h => !string.IsNullOrWhiteSpace(h.ChargeCombinationId))
+            .GroupBy(h => h.ChargeCombinationId)
+            .OrderBy(g => g.Key)
+            .Select(g => new[]
+            {
+                g.Key,
+                g.Count().ToString(CultureInfo.InvariantCulture),
+                string.Join(", ", g.Select(h => h.Group.ToString()).Distinct().OrderBy(v => v)),
+                F(g.Average(h => h.BottomChargeKg), 2),
+                F(g.Average(h => h.ColumnChargeKg), 2),
+                F(g.Average(h => h.BottomChargeLength), 2),
+                F(g.Average(h => h.ColumnChargeLength), 2),
+                F(g.Average(h => h.BottomCartridgeCount), 1),
+                F(g.Average(h => h.ColumnCartridgeCount), 1)
+            }));
+        if (rows.Count == 1) rows.Add(["-", "0", "-", "0", "0", "0", "0", "0", "0"]);
+        return Table(rows);
+    }
+
+    private static string DelayReview(BlastDesign d)
+    {
+        List<string[]> rows =
+        [
+            ["Seq", "Delay", "Time ms", "Interval ms", "Detonator", "Holes", "Charge kg", "PPV mm/s", "Groups", "Hole IDs", "Charge OK", "PPV OK", "Sequence", "Action"],
+            ["Note", "numbers = MS", "-", "-", "Roman = LP", "-", "-", "-", "-", "-", "-", "-", "-", "Relief holes are uncharged."]
+        ];
+        foreach (DelayReviewRow row in DelayReviewCsvExporter.BuildRows(d))
+        {
+            rows.Add([
+                row.Sequence.ToString(CultureInfo.InvariantCulture),
+                row.DelayNumber > 0 ? $"D{row.DelayNumber}" : "Relief",
+                F(row.TimeMs, 1),
+                F(row.IntervalMs, 1),
+                row.DetonatorLabel,
+                row.HoleCount.ToString(CultureInfo.InvariantCulture),
+                F(row.ChargeKg, 2),
+                F(row.PpvMmPerSecond, 2),
+                row.Groups,
+                row.HoleIds,
+                row.MaxChargeOk ? "Yes" : "No",
+                row.PpvOk ? "Yes" : "No",
+                row.SequenceCheck,
+                row.Action
+            ]);
+        }
+        return Table(rows);
+    }
+
+    private static string FieldMaterialRecord(BlastDesign d)
+    {
+        int chargedHoles = d.Pattern.Holes.Count(h => !h.IsEmpty && h.ChargeKg > 0);
+        int reliefHoles = d.Pattern.Holes.Count(h => h.IsEmpty);
+        int msIntervals = d.Pattern.Holes
+            .Where(h => !h.IsEmpty && IsMsDetonator(h))
+            .Select(h => h.DetonatorIntervalNumber)
+            .Distinct()
+            .Count();
+        int lpIntervals = d.Pattern.Holes
+            .Where(h => !h.IsEmpty && IsLpDetonator(h))
+            .Select(h => h.DetonatorIntervalNumber)
+            .Distinct()
+            .Count();
+
+        List<string[]> rows =
+        [
+            ["Record item", "Design quantity", "Issued", "Used", "Returned / remarks"],
+            ["Main explosive", F(d.TotalExplosiveKg, 2) + " kg", "", "", d.Input.HasZonePlan() ? d.Input.ZoneProductSummary(ProductStatus.NameWithStatus) : ProductStatus.NameWithStatus(d.Input.ExplosiveSnapshot)],
+            ["Charged blast holes", chargedHoles.ToString(CultureInfo.InvariantCulture), "", "", "Exclude relief holes"],
+            ["Relief / empty holes", reliefHoles.ToString(CultureInfo.InvariantCulture), "", "", "No charge"],
+            ["MS delay intervals", msIntervals.ToString(CultureInfo.InvariantCulture), "", "", "Numbers on drawing = MS"],
+            ["LP delay intervals", lpIntervals.ToString(CultureInfo.InvariantCulture), "", "", "Roman numerals on drawing = LP"],
+            ["Drilling metres", F(d.TotalDrillingMetres, 1) + " m", "", "", "Verify against field drilling log"],
+            ["Round approval", DesignApproval.StatusText(d), "", "", "Engineer review required before field use"],
+            ["Prepared / checked / approved", $"{d.Input.PreparedBy} / {d.Input.CheckedBy} / {d.Input.ApprovedBy}", "", "", "Signatures to be completed on site copy"]
+        ];
+        return Table(rows);
+    }
+
+    private static bool IsMsDetonator(BlastHole hole)
+    {
+        string label = DelayReviewCsvExporter.FormatDetonatorLabel(hole);
+        return label.Length > 0 && label.All(char.IsDigit);
+    }
+
+    private static bool IsLpDetonator(BlastHole hole)
+    {
+        string label = DelayReviewCsvExporter.FormatDetonatorLabel(hole);
+        return label.Length > 0 && label.All(char.IsLetter);
+    }
+
+    private static string GroupSummary(BlastDesign d)
+    {
+        List<string[]> rows = [["Group", "Hole count", "Drilling m", "Charge kg", "Bottom kg", "Column kg", "Average delay"]];
+        rows.AddRange(d.Pattern.Holes
+            .GroupBy(h => h.Group)
+            .OrderBy(g => g.Key.ToString())
+            .Select(g => new[]
+            {
+                g.Key.ToString(),
+                g.Count().ToString(CultureInfo.InvariantCulture),
+                F(g.Sum(h => h.Length), 1),
+                F(g.Sum(h => h.ChargeKg), 2),
+                F(g.Sum(h => h.BottomChargeKg), 2),
+                F(g.Sum(h => h.ColumnChargeKg), 2),
+                F(g.Where(h => !h.IsEmpty).DefaultIfEmpty().Average(h => h?.DelayNumber ?? 0), 1)
+            }));
+        return Table(rows);
+    }
+
+    private static string ZoneOutputDetails(BlastDesign d)
+    {
+        List<string[]> rows = [["Zone", "Subsection", "Burden m", "Spacing m", "Rows/Delays", "Holes", "Avg length m", "Charge/hole kg", "Bottom kg", "Column kg", "Total kg", "Cart./hole", "Dia mm", "Notes"]];
+        rows.AddRange(DesignEngine.SummarizePatternZones(d).Select(z => new[]
+        {
+            z.Zone,
+            z.Subsection,
+            z.BurdenM > 0 ? F(z.BurdenM, 2) : "-",
+            z.SpacingM > 0 ? F(z.SpacingM, 2) : "-",
+            z.RowOrDelayCount.ToString(CultureInfo.InvariantCulture),
+            z.HoleCount.ToString(CultureInfo.InvariantCulture),
+            z.AverageLengthM > 0 ? F(z.AverageLengthM, 2) : "-",
+            z.AverageChargeKg > 0 ? F(z.AverageChargeKg, 2) : "-",
+            z.AverageBottomChargeKg > 0 ? F(z.AverageBottomChargeKg, 2) : "-",
+            z.AverageColumnChargeKg > 0 ? F(z.AverageColumnChargeKg, 2) : "-",
+            z.TotalChargeKg > 0 ? F(z.TotalChargeKg, 2) : "-",
+            z.AverageCartridgeCount > 0 ? F(z.AverageCartridgeCount, 1) : "-",
+            z.AverageDiameterMm > 0 ? F(z.AverageDiameterMm, 0) : "-",
+            z.Notes
+        }));
+        return Table(rows);
+    }
+
+    private static string CutStageDetails(BlastDesign d)
+    {
+        List<string[]> rows = [["Stage", "Delay", "Holes", "Side/span m", "Burden m", "Spacing m", "Total charge kg", "Charge/hole kg", "Avg length m", "Dia mm", "Notes"]];
+        rows.AddRange(DesignEngine.SummarizeCutStages(d)
+            .OrderBy(s => s.StageOrder)
+            .Select(s => new[]
+            {
+                s.StageName,
+                s.DelayNumber > 0 ? $"D{s.DelayNumber}" : "Relief",
+                s.HoleCount.ToString(CultureInfo.InvariantCulture),
+                F(s.SideLengthM, 2),
+                s.BurdenM > 0 ? F(s.BurdenM, 2) : "-",
+                s.AverageSpacingM > 0 ? F(s.AverageSpacingM, 2) : "-",
+                F(s.TotalChargeKg, 2),
+                F(s.AverageChargeKg, 2),
+                F(s.AverageLengthM, 2),
+                F(s.AverageDiameterMm, 0),
+                s.Notes
+            }));
+        if (rows.Count == 1) rows.Add(["-", "-", "0", "-", "-", "-", "0", "0", "0", "0", "No cut-stage details available."]);
+        return Table(rows);
+    }
+
+    private static string CutRecommendation(BlastDesign d)
+    {
+        List<string[]> rows =
+        [
+            ["Selected cut", BlastDesignMethodCatalog.DisplayCut(d.CutMethodUsed), "Recommended cut", BlastDesignMethodCatalog.DisplayCut(d.CutRecommendation.RecommendedMethod)],
+            ["Recommendation score", F(d.CutRecommendation.Score, 0) + " / 100", "Reason", d.CutRecommendation.Reason]
+        ];
+        if (d.CutRecommendation.Scores.Count > 0)
+        {
+            rows.Add(["Method", "Score / 100", "Engineering note", ""]);
+            rows.AddRange(d.CutRecommendation.Scores
+                .OrderByDescending(s => s.Score)
+                .Select(s => new[] { s.Method.ToString(), F(s.Score, 0), s.Reason, "" }));
+        }
+        return Table(rows);
+    }
+
+    private static string Table(IEnumerable<string[]> rows)
+    {
+        StringBuilder sb = new("<table>");
+        foreach (string[] row in rows)
+        {
+            sb.Append("<tr>");
+            foreach (string cell in row) sb.Append("<td>").Append(H(cell)).Append("</td>");
+            sb.Append("</tr>");
+        }
+        return sb.Append("</table>").ToString();
+    }
+
+    private static string H(string value) => value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+    private static int DelayZoneRank(HoleGroupType group) => group switch
+    {
+        HoleGroupType.Cut => 1,
+        HoleGroupType.Auxiliary => 2,
+        HoleGroupType.Stoping => 3,
+        HoleGroupType.Contour => 4,
+        HoleGroupType.Lifter => 5,
+        _ => 9
+    };
+
+    private static string HoleIdSample(IReadOnlyList<BlastHole> holes)
+    {
+        const int take = 10;
+        string sample = string.Join(", ", holes.Take(take).Select(h => h.HoleId));
+        return holes.Count <= take ? sample : sample + $" ... +{holes.Count - take}";
+    }
+
+    private static string DelayReviewAction(bool chargeOk, bool ppvOk, bool sequenceOk, bool mixedZones)
+    {
+        if (!sequenceOk) return "Review firing order before export.";
+        if (!chargeOk && !ppvOk) return "Split delay group and reduce charge per delay.";
+        if (!chargeOk) return "Split delay or reduce holes in this delay.";
+        if (!ppvOk) return "Reduce charge per delay or review vibration constants.";
+        if (mixedZones) return "Mixed zones in one delay; acceptable only after review.";
+        return "OK for engineering review.";
+    }
+
+    private static string MethodBasis(BlastDesignMethod method) => method switch
+    {
+        BlastDesignMethod.NepalAdaptive => $"{Branding.ShortName} adaptive Nepal hydropower method",
+        BlastDesignMethod.NTNU => "NTNU/SINTEF tunnel blasting model style",
+        BlastDesignMethod.LangeforsKihlstrom => "Langefors-Kihlstrom burden and charge tradition",
+        BlastDesignMethod.HolmbergPersson => "Holmberg-Persson controlled blasting emphasis",
+        BlastDesignMethod.Konya => "Konya empirical burden approach",
+        BlastDesignMethod.SwedishEmpirical => "Swedish empirical tunnel blast practice",
+        BlastDesignMethod.DoEDNepal => "Nepal hydropower blast passport/documentation style",
+        BlastDesignMethod.ZareBrulandComparison => "Zare-Bruland comparative model check",
+        _ => "User-defined neutral method profile"
+    };
+
+    private static string MethodTraceTable(BlastDesign d)
+    {
+        if (d.MethodTrace.Count == 0)
+            return "<p class=\"small\">No formula trace entries recorded.</p>";
+        List<string[]> rows = [["#", "Item", "Value", "Unit", "Formula", "Source"]];
+        int i = 1;
+        foreach (DesignTraceEntry e in d.MethodTrace)
+            rows.Add([i++.ToString(CultureInfo.InvariantCulture), e.Item, F(e.Value, 4), e.Unit, e.Formula, e.Source]);
+        return Table(rows);
+    }
+
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class CalibrationSuggestionCsvExporter
+{
+    public static string BuildString(IEnumerable<CalibrationSuggestion> suggestions)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine("ParameterName,CurrentValue,SuggestedValue,ConfidenceLevel,BasedOnRoundCount,ApprovalStatus,ApprovedBy,ApprovalDate,ApprovalNote,Reason");
+        foreach (CalibrationSuggestion s in suggestions)
+        {
+            sb.AppendLine(string.Join(",", [
+                Csv(s.ParameterName),
+                F(s.CurrentValue),
+                F(s.SuggestedValue),
+                Csv(s.ConfidenceLevel),
+                s.BasedOnRoundCount.ToString(CultureInfo.InvariantCulture),
+                Csv(s.ApprovalStatus.ToString()),
+                Csv(s.ApprovedBy),
+                Csv(s.ApprovalDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""),
+                Csv(s.ApprovalNote),
+                Csv(s.Reason)
+            ]));
+        }
+        return sb.ToString();
+    }
+
+    public static void Write(string path, IEnumerable<CalibrationSuggestion> suggestions, BlastDesign? design = null) => OutputStamp.WriteCsv(path, BuildString(suggestions), design);
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class ConstructionEntityCsvExporter
+{
+    public static string BuildString(IEnumerable<ConstructionEntity> entities)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine("No,Type,PointCount,PointsXY_m,LengthOrRadius_m,MetricMeaning,Layer,Notes");
+        int index = 1;
+        foreach (ConstructionEntity entity in entities)
+        {
+            sb.AppendLine(string.Join(",", [
+                index.ToString(CultureInfo.InvariantCulture),
+                Csv(entity.Type.ToString()),
+                entity.Points.Count.ToString(CultureInfo.InvariantCulture),
+                Csv(FormatPoints(entity)),
+                F(ConstructionMetric(entity)),
+                Csv(ConstructionMetricLabel(entity)),
+                Csv(string.IsNullOrWhiteSpace(entity.Layer) ? "CONSTRUCTION" : entity.Layer),
+                Csv(entity.Notes)
+            ]));
+            index++;
+        }
+        return sb.ToString();
+    }
+
+    public static void Write(string path, IEnumerable<ConstructionEntity> entities, BlastDesign? design = null) => OutputStamp.WriteCsv(path, BuildString(entities), design);
+
+    internal static string FormatPoints(ConstructionEntity entity) =>
+        string.Join("; ", entity.Points.Select(p => $"({F(p.X)}, {F(p.Y)})"));
+
+    internal static string ConstructionMetricLabel(ConstructionEntity entity) => entity.Type switch
+    {
+        ConstructionEntityType.Circle => "Radius from centre to second point",
+        ConstructionEntityType.Curve => "Approximate curve length",
+        _ => "Line length"
+    };
+
+    internal static double ConstructionMetric(ConstructionEntity entity)
+    {
+        if (entity.Points.Count < 2) return 0;
+        ConstructionPoint p0 = entity.Points[0];
+        ConstructionPoint p1 = entity.Points[1];
+        if (entity.Type is ConstructionEntityType.Line or ConstructionEntityType.Circle)
+        {
+            return Distance(p0, p1);
+        }
+
+        if (entity.Type == ConstructionEntityType.Curve && entity.Points.Count >= 3)
+        {
+            ConstructionPoint p2 = entity.Points[2];
+            double length = 0;
+            double previousX = p0.X;
+            double previousY = p0.Y;
+            for (int i = 1; i <= 32; i++)
+            {
+                double t = i / 32.0;
+                double x = CubicBezier(p0.X, p1.X, p1.X, p2.X, t);
+                double y = CubicBezier(p0.Y, p1.Y, p1.Y, p2.Y, t);
+                length += Math.Sqrt(Math.Pow(x - previousX, 2) + Math.Pow(y - previousY, 2));
+                previousX = x;
+                previousY = y;
+            }
+            return length;
+        }
+
+        return 0;
+    }
+
+    private static double Distance(ConstructionPoint a, ConstructionPoint b) =>
+        Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2));
+
+    private static double CubicBezier(double a, double b, double c, double d, double t)
+    {
+        double u = 1.0 - t;
+        return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+    }
+
+    private static string Csv(string value) => CsvCell.Escape(value);
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+public static class ReportSetExporter
+{
+    public static IReadOnlyList<string> Write(
+        string basePath,
+        BlastDesign design,
+        IEnumerable<FieldResult> fieldResults,
+        IEnumerable<ExplosiveProduct> explosiveProducts,
+        IEnumerable<NepalRockUnit> nepalRockUnits,
+        IEnumerable<CalibrationSuggestion> calibrationSuggestions,
+        Func<FieldResult, string>? qualitySelector = null,
+        IEnumerable<ConstructionEntity>? constructionEntities = null)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(basePath) ?? ".");
+        List<FieldResult> results = fieldResults.ToList();
+        List<ExplosiveProduct> explosives = explosiveProducts.ToList();
+        List<NepalRockUnit> rocks = nepalRockUnits.ToList();
+        List<CalibrationSuggestion> suggestions = calibrationSuggestions.ToList();
+        List<ConstructionEntity> construction = (constructionEntities ?? []).ToList();
+
+        List<string> files = [];
+        WriteText(basePath + ".html", BuildHtmlWithAnnex(design, results, suggestions, qualitySelector, construction), files);
+        PdfReportExporter.Write(basePath + ".pdf", design);
+        files.Add(basePath + ".pdf");
+        DxfExporter.Write(basePath + ".dxf", design, construction);
+        files.Add(basePath + ".dxf");
+        files.AddRange(WriteCsvSet(basePath, design, results, explosives, rocks, suggestions, qualitySelector, construction));
+        WriteText(basePath + "_decision_support.json", BuildDecisionSupportJson(design, results, suggestions, qualitySelector, construction), files);
+        WriteText(basePath + "_manifest.txt", BuildManifest(design, files), files);
+        return files;
+    }
+
+    /// <summary>EXP-13: the CSV tables of the report set and nothing else. Returns the files written.</summary>
+    public static IReadOnlyList<string> WriteCsvSet(
+        string basePath,
+        BlastDesign design,
+        IEnumerable<FieldResult> fieldResults,
+        IEnumerable<ExplosiveProduct> explosiveProducts,
+        IEnumerable<NepalRockUnit> nepalRockUnits,
+        IEnumerable<CalibrationSuggestion> calibrationSuggestions,
+        Func<FieldResult, string>? qualitySelector = null,
+        IEnumerable<ConstructionEntity>? constructionEntities = null)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(basePath) ?? ".");
+        List<FieldResult> results = fieldResults.ToList();
+        List<ExplosiveProduct> explosives = explosiveProducts.ToList();
+        List<NepalRockUnit> rocks = nepalRockUnits.ToList();
+        List<CalibrationSuggestion> suggestions = calibrationSuggestions.ToList();
+        List<ConstructionEntity> construction = (constructionEntities ?? []).ToList();
+
+        List<string> files = [];
+        CsvExporter.Write(basePath + ".csv", design);
+        files.Add(basePath + ".csv");
+        DelayReviewCsvExporter.Write(basePath + "_delay_review.csv", design);
+        files.Add(basePath + "_delay_review.csv");
+        LearningFeatureCsvExporter.Write(basePath + "_learning_features.csv", design);
+        files.Add(basePath + "_learning_features.csv");
+        LearningQualityCsvExporter.Write(basePath + "_learning_quality.csv", design, results);
+        files.Add(basePath + "_learning_quality.csv");
+        ConstructionEntityCsvExporter.Write(basePath + "_construction_geometry.csv", construction, design);
+        files.Add(basePath + "_construction_geometry.csv");
+        FieldResultCsvExporter.Write(basePath + "_field_results.csv", results, qualitySelector, design);
+        files.Add(basePath + "_field_results.csv");
+        ExplosiveCsvExporter.Write(basePath + "_explosive_library.csv", explosives, design);
+        files.Add(basePath + "_explosive_library.csv");
+        NepalRockUnitCsvExporter.Write(basePath + "_nepal_rock_units.csv", rocks, design);
+        files.Add(basePath + "_nepal_rock_units.csv");
+        CalibrationSuggestionCsvExporter.Write(basePath + "_calibration_suggestions.csv", suggestions, design);
+        files.Add(basePath + "_calibration_suggestions.csv");
+        return files;
+    }
+
+    public static string BuildHtmlWithAnnex(
+        BlastDesign design,
+        IEnumerable<FieldResult> fieldResults,
+        IEnumerable<CalibrationSuggestion> calibrationSuggestions,
+        Func<FieldResult, string>? qualitySelector = null,
+        IEnumerable<ConstructionEntity>? constructionEntities = null)
+    {
+        string html = HtmlReportExporter.BuildString(design);
+        string annex = BuildFieldAndLearningAnnex(fieldResults, calibrationSuggestions, qualitySelector, constructionEntities ?? []);
+        return html.Replace("</body>", annex + Environment.NewLine + "</body>", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string BuildFieldAndLearningAnnex(
+        IEnumerable<FieldResult> fieldResults,
+        IEnumerable<CalibrationSuggestion> calibrationSuggestions,
+        Func<FieldResult, string>? qualitySelector,
+        IEnumerable<ConstructionEntity> constructionEntities)
+    {
+        List<FieldResult> results = fieldResults.ToList();
+        List<CalibrationSuggestion> suggestions = calibrationSuggestions.ToList();
+        List<ConstructionEntity> construction = constructionEntities.ToList();
+        string fieldRows = results.Count == 0
+            ? "<tr><td colspan='12'>No field results have been recorded for this project yet.</td></tr>"
+            : string.Join(Environment.NewLine, results.OrderByDescending(r => r.BlastDate).Select(r =>
+            {
+                string quality = qualitySelector?.Invoke(r) ?? "";
+                string notes = QualityNote(r);
+                return
+                "<tr>" +
+                $"<td>{H(r.BlastDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}</td>" +
+                $"<td>{H(r.Chainage)}</td>" +
+                $"<td>{H(r.Shift)}</td>" +
+                $"<td>{H(r.DrillJumboType)}</td>" +
+                $"<td>{F(r.PlannedAdvance, 2)}</td>" +
+                $"<td>{F(r.ActualAdvance, 2)}</td>" +
+                $"<td>{F(r.PullEfficiency * 100, 0)}%</td>" +
+                $"<td>{F(r.MeasuredOverbreak, 2)}</td>" +
+                $"<td>{F(r.TotalCycleTimeHours, 1)}</td>" +
+                $"<td>{H(quality)}</td>" +
+                $"<td>{H(notes)}</td>" +
+                $"<td>{H(r.VerifiedBy)}</td>" +
+                "</tr>";
+            }));
+
+        string calibrationRows = suggestions.Count == 0
+            ? "<tr><td colspan='7'>No calibration suggestions are available. Add verified field results to start local learning.</td></tr>"
+            : string.Join(Environment.NewLine, suggestions.Select(s =>
+                "<tr>" +
+                $"<td>{H(s.ParameterName)}</td>" +
+                $"<td>{F(s.CurrentValue, 2)}</td>" +
+                $"<td>{F(s.SuggestedValue, 2)}</td>" +
+                $"<td>{H(s.ConfidenceLevel)}</td>" +
+                $"<td>{s.BasedOnRoundCount}</td>" +
+                $"<td>{s.ApprovalStatus}</td>" +
+                $"<td>{H(string.IsNullOrWhiteSpace(s.ApprovalNote) ? s.Reason : s.ApprovalNote + " | " + s.Reason)}</td>" +
+                "</tr>"));
+
+        string constructionRows = construction.Count == 0
+            ? "<tr><td colspan='6'>No construction/reference geometry has been drawn for this report set.</td></tr>"
+            : string.Join(Environment.NewLine, construction.Select((entity, index) =>
+                "<tr>" +
+                $"<td>{index + 1}</td>" +
+                $"<td>{entity.Type}</td>" +
+                $"<td>{H(ConstructionEntityCsvExporter.FormatPoints(entity))}</td>" +
+                $"<td>{F(ConstructionEntityCsvExporter.ConstructionMetric(entity), 3)}</td>" +
+                $"<td>{H(ConstructionEntityCsvExporter.ConstructionMetricLabel(entity))}</td>" +
+                $"<td>{H(entity.Notes)}</td>" +
+                "</tr>"));
+
+        return $@"
+<section>
+  <h2>Field Results and Local Learning Annex</h2>
+  <p><strong>Decision-support only.</strong> Field-result trends and calibration suggestions require engineer review and approval before use in future blast designs.</p>
+  <h3>Construction / Reference Geometry</h3>
+  <table>
+    <tr><th>No</th><th>Type</th><th>Local points X,Y m</th><th>Length or radius m</th><th>Metric meaning</th><th>Notes</th></tr>
+    {constructionRows}
+  </table>
+  <h3>Recorded Field Results</h3>
+  <table>
+    <tr><th>Date</th><th>Chainage</th><th>Shift</th><th>Drill</th><th>Planned advance m</th><th>Actual advance m</th><th>Pull efficiency</th><th>Overbreak m</th><th>Cycle h</th><th>Quality</th><th>Quality notes</th><th>Verified by</th></tr>
+    {fieldRows}
+  </table>
+  <h3>Calibration Suggestions</h3>
+  <table>
+    <tr><th>Parameter</th><th>Current</th><th>Suggested</th><th>Confidence</th><th>Rounds</th><th>Status</th><th>Reason</th></tr>
+    {calibrationRows}
+  </table>
+</section>";
+    }
+
+    private static string BuildManifest(BlastDesign design, IReadOnlyList<string> files)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine($"{Branding.ProductName} Report Set Manifest");
+        sb.AppendLine($"GeneratedAt: {DateTime.Now:O}");
+        sb.AppendLine($"Project: {design.Input.ProjectName}");
+        sb.AppendLine($"Tunnel/Shaft: {design.Input.TunnelName}");
+        sb.AppendLine($"Chainage: {design.Input.Chainage}");
+        sb.AppendLine($"DrawingNo: {design.Input.DrawingNo} Rev. {design.Input.Revision}");
+        sb.AppendLine($"PreparedBy: {design.Input.PreparedBy}");
+        sb.AppendLine($"CheckedBy: {design.Input.CheckedBy}");
+        sb.AppendLine($"ApprovedBy: {DesignApproval.ApproverText(design)}");
+        sb.AppendLine($"TotalHoles: {design.TotalHoles}");
+        sb.AppendLine($"TotalExplosiveKg: {F(design.TotalExplosiveKg, 2)}");
+        sb.AppendLine();
+        sb.AppendLine("Files:");
+        foreach (string file in files) sb.AppendLine($"- {Path.GetFileName(file)}");
+        sb.AppendLine();
+        string stamp = OutputStamp.Watermark(design);
+        if (stamp.Length > 0) sb.AppendLine(stamp);
+        foreach (string line in OutputStamp.Lines(design)) sb.AppendLine(line);
+        return sb.ToString();
+    }
+
+    private static string BuildDecisionSupportJson(
+        BlastDesign design,
+        IEnumerable<FieldResult> fieldResults,
+        IEnumerable<CalibrationSuggestion> calibrationSuggestions,
+        Func<FieldResult, string>? qualitySelector,
+        IEnumerable<ConstructionEntity> constructionEntities)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine("{");
+        sb.AppendLine($"  \"format\": \"{Json(Branding.ShortName)}DecisionSupport\",");
+        sb.AppendLine("  \"version\": \"1.0\",");
+        sb.AppendLine($"  \"generatedAt\": \"{DateTime.Now:O}\",");
+        sb.AppendLine($"  \"project\": \"{Json(design.Input.ProjectName)}\",");
+        sb.AppendLine($"  \"tunnel\": \"{Json(design.Input.TunnelName)}\",");
+        sb.AppendLine($"  \"chainage\": \"{Json(design.Input.Chainage)}\",");
+        sb.AppendLine($"  \"blastDesignMethod\": \"{Json(design.Input.BlastDesignMethod.ToString())}\",");
+        sb.AppendLine("  \"warnings\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, design.Warnings.Select(w =>
+            $"    {{ \"code\": \"{Json(w.Code)}\", \"severity\": \"{Json(w.Severity.ToString())}\", \"message\": \"{Json(w.Message)}\", \"recommendation\": \"{Json(w.Recommendation)}\" }}")));
+        sb.AppendLine("  ],");
+        sb.AppendLine("  \"delayReview\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, DelayReviewCsvExporter.BuildRows(design).Select(r =>
+            $"    {{ \"sequence\": {r.Sequence}, \"delayNumber\": {r.DelayNumber}, \"detonatorLabel\": \"{Json(r.DetonatorLabel)}\", \"timeMs\": {F(r.TimeMs, 1)}, \"intervalMs\": {F(r.IntervalMs, 1)}, \"holes\": {r.HoleCount}, \"chargeKg\": {F(r.ChargeKg, 2)}, \"ppvMmPerSecond\": {F(r.PpvMmPerSecond, 2)}, \"groups\": \"{Json(r.Groups)}\", \"holeIds\": \"{Json(r.HoleIds)}\", \"maxChargeOk\": {JsonBool(r.MaxChargeOk)}, \"ppvOk\": {JsonBool(r.PpvOk)}, \"sequenceCheck\": \"{Json(r.SequenceCheck)}\", \"action\": \"{Json(r.Action)}\" }}")));
+        sb.AppendLine("  ],");
+        LearningFeatureRow features = LearningFeatureCsvExporter.BuildRow(design);
+        sb.AppendLine("  \"learningFeatures\": {");
+        sb.AppendLine($"    \"geometryType\": \"{Json(features.GeometryType.ToString())}\",");
+        sb.AppendLine($"    \"faceArea\": {F(features.FaceArea, 3)},");
+        sb.AppendLine($"    \"rockType\": \"{Json(features.RockType.ToString())}\",");
+        sb.AppendLine($"    \"weatheringGrade\": \"{Json(features.WeatheringGrade.ToString())}\",");
+        sb.AppendLine($"    \"rmr\": {F(features.RMR, 1)},");
+        sb.AppendLine($"    \"qValue\": {F(features.QValue, 3)},");
+        sb.AppendLine($"    \"groundwaterCondition\": \"{Json(features.GroundwaterCondition.ToString())}\",");
+        sb.AppendLine($"    \"cutMethod\": \"{Json(features.CutMethod.ToString())}\",");
+        sb.AppendLine($"    \"drillingEquipment\": \"{Json(features.DrillingEquipment.ToString())}\",");
+        sb.AppendLine($"    \"plannedAdvance\": {F(features.PlannedAdvance, 3)},");
+        sb.AppendLine($"    \"plannedSpecificDrilling\": {F(features.PlannedSpecificDrilling, 3)},");
+        sb.AppendLine($"    \"plannedSpecificCharge\": {F(features.PlannedSpecificCharge, 3)},");
+        sb.AppendLine($"    \"totalHoleCount\": {features.TotalHoleCount},");
+        sb.AppendLine($"    \"warningCount\": {features.WarningCount},");
+        sb.AppendLine($"    \"appliedPullFactor\": {F(features.AppliedPullFactor, 3)},");
+        sb.AppendLine($"    \"appliedOverbreakFactor\": {F(features.AppliedOverbreakFactor, 3)},");
+        sb.AppendLine($"    \"appliedContourChargeFactor\": {F(features.AppliedContourChargeFactor, 3)},");
+        sb.AppendLine($"    \"appliedContourSpacingFactor\": {F(features.AppliedContourSpacingFactor, 3)}");
+        sb.AppendLine("  },");
+        sb.AppendLine("  \"fieldResults\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, fieldResults.Select(r =>
+            $"    {{ \"chainage\": \"{Json(r.Chainage)}\", \"actualAdvance\": {F(r.ActualAdvance, 3)}, \"pullEfficiency\": {F(r.PullEfficiency, 4)}, \"overbreak\": {F(r.MeasuredOverbreak, 3)}, \"cycleHours\": {F(r.TotalCycleTimeHours, 2)}, \"quality\": \"{Json(qualitySelector?.Invoke(r) ?? "")}\", \"qualityNote\": \"{Json(QualityNote(r))}\" }}")));
+        sb.AppendLine("  ],");
+        sb.AppendLine("  \"learningQuality\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, LearningQualityCsvExporter.BuildRows(design, fieldResults).Select(r =>
+            $"    {{ \"blastRoundId\": {r.BlastRoundId}, \"chainage\": \"{Json(r.Chainage)}\", \"quality\": \"{Json(r.Quality.ToString())}\", \"usedForCalibration\": {JsonBool(r.UsedForCalibration)}, \"missingItems\": \"{Json(r.MissingItems)}\", \"explanation\": \"{Json(r.Explanation)}\", \"rockClass\": \"{Json(r.RockClass)}\", \"pullEfficiency\": {F(r.PullEfficiency, 4)}, \"measuredOverbreak\": {F(r.MeasuredOverbreak, 3)} }}")));
+        sb.AppendLine("  ],");
+        sb.AppendLine("  \"constructionGeometry\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, constructionEntities.Select((entity, index) =>
+            $"    {{ \"no\": {index + 1}, \"type\": \"{Json(entity.Type.ToString())}\", \"points\": \"{Json(ConstructionEntityCsvExporter.FormatPoints(entity))}\", \"lengthOrRadius\": {F(ConstructionEntityCsvExporter.ConstructionMetric(entity), 3)}, \"metricMeaning\": \"{Json(ConstructionEntityCsvExporter.ConstructionMetricLabel(entity))}\", \"notes\": \"{Json(entity.Notes)}\" }}")));
+        sb.AppendLine("  ],");
+        sb.AppendLine("  \"calibrationSuggestions\": [");
+        sb.AppendLine(string.Join("," + Environment.NewLine, calibrationSuggestions.Select(s =>
+            $"    {{ \"parameter\": \"{Json(s.ParameterName)}\", \"current\": {F(s.CurrentValue, 3)}, \"suggested\": {F(s.SuggestedValue, 3)}, \"confidence\": \"{Json(s.ConfidenceLevel)}\", \"rounds\": {s.BasedOnRoundCount}, \"status\": \"{Json(s.ApprovalStatus.ToString())}\", \"reason\": \"{Json(s.Reason)}\" }}")));
+        sb.AppendLine("  ],");
+        sb.AppendLine($"  \"stamp\": \"{Json(OutputStamp.Watermark(design))}\",");
+        sb.AppendLine($"  \"approvalStatus\": \"{Json(DesignApproval.StatusText(design))}\",");
+        sb.AppendLine($"  \"producedWith\": \"{Json(BuildInfo.Display)}\",");
+        sb.AppendLine($"  \"libraryVersion\": \"{Json(LibraryInfo.Version)}\",");
+        sb.AppendLine($"  \"notice\": \"{Json(Branding.DisclaimerText)}\"");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static void WriteText(string path, string content, List<string> files)
+    {
+        File.WriteAllText(path, content, Encoding.UTF8);
+        files.Add(path);
+    }
+
+    private static string H(string value) => value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+    private static string Json(string value) =>
+        System.Text.Json.JsonEncodedText.Encode(value, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString();
+    private static string JsonBool(bool value) => value ? "true" : "false";
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+    private static string QualityNote(FieldResult result)
+    {
+        List<string> missing = [];
+        if (string.IsNullOrWhiteSpace(result.Shift)) missing.Add("shift");
+        if (string.IsNullOrWhiteSpace(result.DrillJumboType)) missing.Add("drill");
+        if (string.IsNullOrWhiteSpace(result.HoleMarkingMethod)) missing.Add("marking");
+        if (result.AverageHoleDeviation <= 0 && result.DrillingAccuracyRating <= 0) missing.Add("accuracy");
+        if (result.TotalCycleTimeHours <= 0) missing.Add("cycle");
+        return missing.Count == 0 ? "Execution context complete" : "Missing " + string.Join(", ", missing);
+    }
+}
+
+public static class DxfExporter
+{
+    public static string BuildString(BlastDesign design) => BuildString(design, []);
+
+    public static string BuildString(BlastDesign design, IEnumerable<ConstructionEntity> constructionEntities)
+    {
+        using InvariantCultureScope culture = InvariantCultureScope.Enter(); // INF-40
+        ExportGeometry g = ExportGeometry.Compute(design.Input);
+        List<ConstructionEntity> construction = constructionEntities.ToList();
+        List<string> e = [];
+        e.AddRange(new[]
+        {
+            "0","SECTION","2","HEADER",
+            "9","$ACADVER","1","AC1009",
+            "9","$INSUNITS","70","6",
+            "0","ENDSEC"
+        });
+        AddLayerTable(e);
+        e.AddRange(new[] { "0","SECTION","2","ENTITIES" });
+        int entitiesStart = e.Count;
+        e.Add(Text("TITLE_BLOCK", -g.Radius, g.Height + 0.65, 0.22, $"{Branding.ProductName.ToUpperInvariant()} - BLAST DESIGN DRAWING"));
+        e.Add(Text("SUMMARY", -g.Radius, g.Height + 0.38, 0.12, $"{design.Input.ProjectName} | {design.Input.TunnelName} | {design.Input.Chainage}"));
+        e.Add(Text("SUMMARY", -g.Radius, g.Height + 0.16, 0.10, $"Drawing {design.Input.DrawingNo} Rev {design.Input.Revision} | Status: {DesignApproval.StatusText(design)} | Face centre XYZ {F(design.Input.FaceCenterX())}, {F(design.Input.FaceCenterY())}, {F(design.Input.FaceCenterZ())}"));
+        AddFrame(e, g);
+        AddOutline(e, g);
+        e.Add(Line("CENTERLINE", 0, -0.2, 0, g.Height + 0.2));
+        AddSectionCutPlaneMarkers(e, g);
+        AddAxisMarker(e, g);
+        AddConstructionEntities(e, construction);
+        AddZoneConnectionLines(e, design);
+        AddZoneCallouts(e, design);
+        AddDelaySequenceOverlay(e, design);
+        foreach (BlastHole h in design.Pattern.Holes)
+        {
+            string layer = h.Group.ToString().ToUpperInvariant();
+            double radius = h.Group == HoleGroupType.Empty ? h.Diameter / 2000.0 : h.Diameter / 2600.0;
+            e.Add(Circle(layer, h.X, h.Y, radius));
+            string chargeId = string.IsNullOrWhiteSpace(h.ChargeCombinationId) ? "" : $" {h.ChargeCombinationId}";
+            e.Add(Text("LABELS", h.X + radius + 0.03, h.Y + radius + 0.03, 0.085, $"{h.HoleId}{chargeId}"));
+            if (!h.IsEmpty)
+            {
+                e.Add(Text("DELAY_LABELS", h.X + radius + 0.03, h.Y - radius - 0.09, 0.08, DelayReviewCsvExporter.FormatDetonatorLabel(h)));
+            }
+        }
+        double x = g.Radius + 1.1;
+        double y = g.Height;
+        foreach (string row in new[]
+        {
+            "DESIGN SUMMARY",
+            $"Area: {F(design.FaceArea,2)} m2",
+            $"Advance: {F(design.Input.Advance,2)} m",
+            $"Total holes: {design.TotalHoles}",
+            $"Drilling: {F(design.TotalDrillingMetres,1)} m",
+            $"Explosive: {F(design.TotalExplosiveKg,1)} kg",
+            $"Specific charge: {F(design.SpecificCharge,2)} kg/m3",
+            $"Max delay charge: {F(design.MaxChargePerDelayActual,2)} kg",
+            $"Estimated PPV: {F(design.PpvEstimate,2)} mm/s at {F(design.Input.VibrationDistance,1)} m (limit {F(design.PpvLimit,1)} mm/s)",
+            $"Drawing: {design.Input.DrawingNo} Rev {design.Input.Revision}",
+            $"Prepared: {design.Input.PreparedBy}",
+            $"Checked: {design.Input.CheckedBy}",
+            $"Approved: {DesignApproval.ApproverText(design)}",
+            $"Status: {DesignApproval.StatusText(design)}",
+            $"Method: {design.Input.BlastDesignMethod}",
+            $"Method supports: {BlastDesignMethodCatalog.SupportedCutsText(design.Input.BlastDesignMethod)}",
+            $"Cut: {BlastDesignMethodCatalog.DisplayCut(design.CutMethodUsed)}",
+            $"Selected cut support: {(BlastDesignMethodCatalog.SupportsCut(design.Input.BlastDesignMethod, design.CutMethodUsed) ? "SUPPORTED" : "NOT SUPPORTED")}",
+            $"Cut score: {F(design.CutRecommendation.Score,0)}/100",
+            $"RMR/Q: {F(design.Input.RMR,0)}/{F(design.Input.QValue,2)}",
+            $"Geology model: {design.GeologyBasis.ProfileName}",
+            $"Blastability: {design.GeologyBasis.BlastabilityClass} | confidence {design.GeologyBasis.ConfidenceScore:P0}",
+            $"Pull/overbreak risk: {design.GeologyBasis.PullRiskClass}/{design.GeologyBasis.OverbreakRiskClass}",
+            $"Vulnerable side: {(string.IsNullOrWhiteSpace(design.GeologyBasis.StructuralAdjustment.VulnerableSide) ? "-" : design.GeologyBasis.StructuralAdjustment.VulnerableSide)}",
+            $"Structural factors C/S/Contour: {F(design.GeologyBasis.CutChargeCorrectionFactor,2)}/{F(design.GeologyBasis.StopingChargeCorrectionFactor,2)}/{F(design.GeologyBasis.ContourChargeCorrectionFactor,2)}",
+            $"Lookout toe offset: {F(design.LookoutAngleResult.ToeOffsetM,3)} m",
+            $"Max recommended advance: {F(design.DrillingLengthLimit.MaximumRecommendedAdvance,2)} m"
+        })
+        {
+            e.Add(Text("SUMMARY", x, y, 0.10, row));
+            y -= 0.22;
+        }
+        AddDrawingLegend(e, design, g.Radius + 1.1, y - 0.15);
+        AddBlastParameterTable(e, design, g.Radius + 1.1, y - 1.35);
+        AddDelayTable(e, design, g.Radius + 1.1, y - 4.55);
+        AddScaleBar(e, -g.Radius, -0.22);
+        AddTitleBlockTable(e, design, g);
+        AddEngineeringNotes(e, design, -g.Radius, -0.6);
+        AddDimensionLines(e, g, design);
+        AddSectionElevationDxf(e, design, g);
+        AddVerticalSectionDxf(e, design, g);
+        AddOutputStamp(e, design, g);
+        // OD-19 (2026-12-09): the charge-combination table is back on the drawing - the hole labels carry the
+        // combination ID and the engineer reads its bottom/column split here. It goes under everything already
+        // drawn, left-aligned with the H-H section, so it cannot overlap the summary column or the sections.
+        AddChargeCombinationTable(e, design, -g.Radius - 0.1, LowestDrawnY(e, entitiesStart) - 0.45);
+        e.AddRange(["0","ENDSEC","0","EOF"]);
+        return string.Join("\r\n", e) + "\r\n";
+    }
+
+    public static void Write(string path, BlastDesign design) => Write(path, design, []);
+
+    public static void Write(string path, BlastDesign design, IEnumerable<ConstructionEntity> constructionEntities) =>
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes(BuildString(design, constructionEntities)));
+
+    /// <summary>EXP-5/EXP-6: status, version and library lines under the notes, and the stamp across the face view.</summary>
+    private static void AddOutputStamp(List<string> e, BlastDesign design, ExportGeometry g)
+    {
+        double y = -0.52;
+        foreach (string line in OutputStamp.Lines(design).Take(3).Reverse())
+        {
+            e.Add(Text("TITLE_BLOCK", -g.Radius - 0.52, y, 0.06, line));
+            y += 0.10;
+        }
+        string stamp = OutputStamp.Watermark(design);
+        if (stamp.Length == 0) return;
+        double angle = Math.PI / 6, length = Math.Max(2.4, g.Width * 1.05);
+        double height = length / (stamp.Length * 0.9);
+        double cx = 0, cy = g.Height / 2;
+        double x0 = cx - length / 2 * Math.Cos(angle), y0 = cy - length / 2 * Math.Sin(angle);
+        e.Add(Text("STAMP", x0, y0, height, stamp) + $"\r\n50\r\n{F(angle * 180 / Math.PI, 1)}");
+    }
+
+    private static void AddLayerTable(List<string> e)
+    {
+        e.AddRange(new[] { "0","SECTION","2","TABLES" });
+        e.AddRange(new[]
+        {
+            "0","TABLE","2","LTYPE","70","1",
+            "0","LTYPE","2","CONTINUOUS","70","0","3","Solid line","72","65","73","0","40","0.0",
+            "0","ENDTAB"
+        });
+        e.AddRange(new[] { "0","TABLE","2","LAYER","70","22" });
+        AddLayer(e, "FRAME", 7);
+        AddLayer(e, "TITLE_BLOCK", 7);
+        AddLayer(e, "OUTLINE", 6);
+        AddLayer(e, "CENTERLINE", 8);
+        AddLayer(e, "CUT", 1);
+        AddLayer(e, "EMPTY", 4);
+        AddLayer(e, "STOPING", 2);
+        AddLayer(e, "CONTOUR", 3);
+        AddLayer(e, "LIFTER", 5);
+        AddLayer(e, "AUXILIARY", 7);
+        AddLayer(e, "LABELS", 7);
+        AddLayer(e, "DELAY_LABELS", 1);
+        AddLayer(e, "ZONE_LINES", 8);
+        AddLayer(e, "DIMENSIONS", 5);
+        AddLayer(e, "DELAYS", 30);
+        AddLayer(e, "CHARGING", 40);
+        AddLayer(e, "SUMMARY", 7);
+        AddLayer(e, "NOTES", 7);
+        AddLayer(e, "CONSTRUCTION", 160);
+        AddLayer(e, "SECTION_VIEW", 3);
+        AddLayer(e, "SECTION_CUT", 4);
+        AddLayer(e, "STAMP", 1);
+        e.AddRange(new[] { "0","ENDTAB","0","ENDSEC" });
+    }
+
+    private static void AddLayer(List<string> e, string name, int colour)
+    {
+        e.AddRange(new[] { "0","LAYER","2",name,"70","0","62",colour.ToString(CultureInfo.InvariantCulture),"6","CONTINUOUS" });
+    }
+
+    private static void AddFrame(List<string> e, ExportGeometry g)
+    {
+        double minX = -g.Radius - 0.6;
+        double maxX = g.Radius + 4.7;
+        double minY = -0.9;
+        double maxY = g.Height + 0.95;
+        e.Add(Line("FRAME", minX, minY, maxX, minY));
+        e.Add(Line("FRAME", maxX, minY, maxX, maxY));
+        e.Add(Line("FRAME", maxX, maxY, minX, maxY));
+        e.Add(Line("FRAME", minX, maxY, minX, minY));
+        e.Add(Line("TITLE_BLOCK", minX, minY + 0.38, maxX, minY + 0.38));
+        e.Add(Text("TITLE_BLOCK", minX + 0.08, minY + 0.24, 0.08, "Prepared / Checked / Approved fields are listed in the drawing summary. Verify in field before execution."));
+        e.Add(Text("TITLE_BLOCK", minX + 0.08, minY + 0.10, 0.08, Branding.DisclaimerText));
+    }
+
+    private static void AddTitleBlockTable(List<string> e, BlastDesign design, ExportGeometry g)
+    {
+        double minX = -g.Radius - 0.6;
+        double maxX = g.Radius + 4.7;
+        double minY = -1.62;
+        double maxY = -0.94;
+        double labelX = minX + 0.08;
+        double valueX = minX + 1.1;
+        double midX = minX + (maxX - minX) * 0.52;
+        double midValueX = midX + 1.0;
+        e.Add(Line("TITLE_BLOCK", minX, minY, maxX, minY));
+        e.Add(Line("TITLE_BLOCK", maxX, minY, maxX, maxY));
+        e.Add(Line("TITLE_BLOCK", maxX, maxY, minX, maxY));
+        e.Add(Line("TITLE_BLOCK", minX, maxY, minX, minY));
+        e.Add(Line("TITLE_BLOCK", midX - 0.12, minY, midX - 0.12, maxY));
+        for (int i = 1; i <= 3; i++)
+        {
+            double y = maxY - i * 0.17;
+            e.Add(Line("TITLE_BLOCK", minX, y, maxX, y));
+        }
+
+        AddTitlePair(e, labelX, valueX, maxY - 0.12, "Project", design.Input.ProjectName);
+        AddTitlePair(e, midX, midValueX, maxY - 0.12, "Drawing", $"{design.Input.DrawingNo} Rev {design.Input.Revision}");
+        AddTitlePair(e, labelX, valueX, maxY - 0.29, "Tunnel", design.Input.TunnelName);
+        AddTitlePair(e, midX, midValueX, maxY - 0.29, "Chainage", design.Input.Chainage);
+        AddTitlePair(e, labelX, valueX, maxY - 0.46, "Prepared", design.Input.PreparedBy);
+        AddTitlePair(e, midX, midValueX, maxY - 0.46, "Checked", design.Input.CheckedBy);
+        AddTitlePair(e, labelX, valueX, maxY - 0.63, "Approved", DesignApproval.ApproverText(design));
+        AddTitlePair(e, midX, midValueX, maxY - 0.63, "Date", design.Input.DesignDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+    }
+
+    private static void AddTitlePair(List<string> e, double labelX, double valueX, double y, string label, string value)
+    {
+        e.Add(Text("TITLE_BLOCK", labelX, y, 0.065, label + ":"));
+        e.Add(Text("TITLE_BLOCK", valueX, y, 0.065, string.IsNullOrWhiteSpace(value) ? "-" : value));
+    }
+
+    private static void AddAxisMarker(List<string> e, ExportGeometry g)
+    {
+        double y = g.Height + 0.55;
+        e.Add(Line("CENTERLINE", -0.35, y, 0.35, y));
+        e.Add(Line("CENTERLINE", 0.35, y, 0.25, y + 0.07));
+        e.Add(Line("CENTERLINE", 0.35, y, 0.25, y - 0.07));
+        e.Add(Text("CENTERLINE", -0.32, y + 0.10, 0.075, "Tunnel axis / advance direction"));
+    }
+
+    private static void AddScaleBar(List<string> e, double x, double y)
+    {
+        e.Add(Text("SUMMARY", x, y + 0.12, 0.075, "Scale bar: 1 m"));
+        e.Add(Line("FRAME", x, y, x + 1.0, y));
+        e.Add(Line("FRAME", x, y - 0.04, x, y + 0.04));
+        e.Add(Line("FRAME", x + 0.5, y - 0.03, x + 0.5, y + 0.03));
+        e.Add(Line("FRAME", x + 1.0, y - 0.04, x + 1.0, y + 0.04));
+        e.Add(Text("SUMMARY", x - 0.02, y - 0.14, 0.06, "0"));
+        e.Add(Text("SUMMARY", x + 0.44, y - 0.14, 0.06, "0.5"));
+        e.Add(Text("SUMMARY", x + 0.94, y - 0.14, 0.06, "1.0 m"));
+    }
+
+    private static void AddDrawingLegend(List<string> e, BlastDesign design, double x, double y)
+    {
+        Dictionary<HoleGroupType, int> counts = design.Pattern.Holes
+            .GroupBy(h => h.Group)
+            .ToDictionary(g => g.Key, g => g.Count());
+        string status = DrawingReviewStatus(design);
+
+        e.Add(Text("SUMMARY", x, y, 0.10, "DRAWING LEGEND"));
+        y -= 0.22;
+        AddLegendRow(e, x, y, HoleGroupType.Cut, "C", "Cut holes", counts.GetValueOrDefault(HoleGroupType.Cut)); y -= 0.18;
+        AddLegendRow(e, x, y, HoleGroupType.Empty, "E", "Empty / relief holes", counts.GetValueOrDefault(HoleGroupType.Empty)); y -= 0.18;
+        AddLegendRow(e, x, y, HoleGroupType.Auxiliary, "A", "Auxiliary easers", counts.GetValueOrDefault(HoleGroupType.Auxiliary)); y -= 0.18;
+        AddLegendRow(e, x, y, HoleGroupType.Stoping, "S", "Stoping / production holes", counts.GetValueOrDefault(HoleGroupType.Stoping)); y -= 0.18;
+        AddLegendRow(e, x, y, HoleGroupType.Contour, "P", "Perimeter / contour holes", counts.GetValueOrDefault(HoleGroupType.Contour)); y -= 0.18;
+        AddLegendRow(e, x, y, HoleGroupType.Lifter, "L", "Lifter / invert holes", counts.GetValueOrDefault(HoleGroupType.Lifter)); y -= 0.23;
+
+        e.Add(Line("CENTERLINE", x + 0.02, y + 0.05, x + 0.18, y + 0.05));
+        e.Add(Text("LABELS", x + 0.28, y, 0.075, "CL - tunnel centre line"));
+        y -= 0.18;
+        e.Add(Line("CONSTRUCTION", x + 0.02, y + 0.05, x + 0.18, y + 0.05));
+        e.Add(Text("LABELS", x + 0.28, y, 0.075, "Reference / construction geometry"));
+        y -= 0.26;
+        e.Add(Line("ZONE_LINES", x + 0.02, y + 0.05, x + 0.18, y + 0.05));
+        e.Add(Text("LABELS", x + 0.28, y, 0.075, "Zone / row connection lines"));
+        y -= 0.22;
+
+        e.Add(Text("NOTES", x, y, 0.085, $"STATUS: {status}"));
+        y -= 0.18;
+        e.Add(Text("NOTES", x, y, 0.075, "Delay labels: numbers = MS, Roman = LP"));
+        y -= 0.16;
+        e.Add(Text("NOTES", x, y, 0.075, $"Cut: {BlastDesignMethodCatalog.DisplayCut(design.CutMethodUsed)} | holes {design.TotalHoles}"));
+        y -= 0.16;
+        e.Add(Text("NOTES", x, y, 0.075, $"Charge: {F(design.TotalExplosiveKg,1)} kg | SC {F(design.SpecificCharge,2)} kg/m3"));
+        y -= 0.16;
+        e.Add(Text("NOTES", x, y, 0.075, $"Max/delay: {F(design.MaxChargePerDelayActual,2)} kg | PPV {F(design.PpvEstimate,2)} mm/s"));
+        y -= 0.16;
+        e.Add(Text("NOTES", x, y, 0.075, $"Warnings: {design.Warnings.Count} ({design.Warnings.Count(w => w.Severity == WarningSeverity.Error)} error, {design.Warnings.Count(w => w.Severity == WarningSeverity.Warning)} warning)"));
+    }
+
+    private static void AddLegendRow(List<string> e, double x, double y, HoleGroupType group, string prefix, string label, int count)
+    {
+        double sx = x + 0.08;
+        double sy = y + 0.04;
+        if (group == HoleGroupType.Lifter)
+        {
+            AddSquare(e, "LIFTER", sx, sy, 0.08);
+        }
+        else
+        {
+            double radius = group == HoleGroupType.Empty ? 0.055 : group == HoleGroupType.Contour ? 0.032 : 0.042;
+            e.Add(Circle(group.ToString().ToUpperInvariant(), sx, sy, radius));
+        }
+        e.Add(Text("LABELS", x + 0.22, y, 0.075, $"{prefix} - {label}: {count}"));
+    }
+
+    private static void AddSquare(List<string> e, string layer, double x, double y, double size)
+    {
+        double h = size / 2.0;
+        e.Add(Line(layer, x - h, y - h, x + h, y - h));
+        e.Add(Line(layer, x + h, y - h, x + h, y + h));
+        e.Add(Line(layer, x + h, y + h, x - h, y + h));
+        e.Add(Line(layer, x - h, y + h, x - h, y - h));
+    }
+
+    private static string DrawingReviewStatus(BlastDesign design)
+    {
+        if (design.Warnings.Any(w => w.Severity == WarningSeverity.Error)) return "NOT READY - RESOLVE ERRORS";
+        if (design.Warnings.Any(w => w.Severity == WarningSeverity.Warning)) return "REVIEW REQUIRED";
+        return "COMPUTED - ENGINEER APPROVAL REQUIRED";
+    }
+
+    private static void AddConstructionEntities(List<string> e, IEnumerable<ConstructionEntity> constructionEntities)
+    {
+        foreach (ConstructionEntity entity in constructionEntities)
+        {
+            if (entity.Points.Count < 2) continue;
+            ConstructionPoint p0 = entity.Points[0];
+            ConstructionPoint p1 = entity.Points[1];
+            if (entity.Type == ConstructionEntityType.Line)
+            {
+                e.Add(Line("CONSTRUCTION", p0.X, p0.Y, p1.X, p1.Y));
+                continue;
+            }
+
+            if (entity.Type == ConstructionEntityType.Circle)
+            {
+                double r = Math.Sqrt(Math.Pow(p1.X - p0.X, 2) + Math.Pow(p1.Y - p0.Y, 2));
+                if (r > 0) e.Add(Circle("CONSTRUCTION", p0.X, p0.Y, r));
+                continue;
+            }
+
+            if (entity.Type == ConstructionEntityType.Curve && entity.Points.Count >= 3)
+            {
+                ConstructionPoint p2 = entity.Points[2];
+                double previousX = p0.X;
+                double previousY = p0.Y;
+                for (int i = 1; i <= 24; i++)
+                {
+                    double t = i / 24.0;
+                    double x = Bezier(p0.X, p1.X, p1.X, p2.X, t);
+                    double y = Bezier(p0.Y, p1.Y, p1.Y, p2.Y, t);
+                    e.Add(Line("CONSTRUCTION", previousX, previousY, x, y));
+                    previousX = x;
+                    previousY = y;
+                }
+            }
+        }
+    }
+
+    private static double Bezier(double a, double b, double c, double d, double t)
+    {
+        double u = 1.0 - t;
+        return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+    }
+
+    private static void AddZoneConnectionLines(List<string> e, BlastDesign design)
+    {
+        foreach (List<BlastHole> stage in CutStageGroups(design.Pattern.Holes))
+        {
+            AddConnectedRun(e, stage, close: stage.Count >= 3);
+        }
+
+        foreach (List<BlastHole> row in RowGroups(design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Stoping), 0.25))
+        {
+            AddSplitRow(e, row);
+        }
+
+        foreach (List<BlastHole> row in RowGroups(design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Lifter), 0.25))
+        {
+            AddConnectedRun(e, row.OrderBy(h => h.X).ToList(), close: false);
+        }
+
+        foreach (List<BlastHole> run in PerimeterRuns(design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Contour)))
+        {
+            AddConnectedRun(e, run, close: false);
+        }
+
+        foreach (List<BlastHole> run in PerimeterRuns(design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Auxiliary)))
+        {
+            AddConnectedRun(e, run, close: false);
+        }
+    }
+
+    /// <summary>BURN CUT / V-CUT / CONTOUR / LIFTERS callout text on the ZONE_LINES layer,
+    /// mirroring BlastCanvasControl.DrawZoneCallouts so the printed sheet and DXF agree.
+    private static void AddZoneCallouts(List<string> e, BlastDesign design)
+    {
+        string cutLabel = design.CutMethodUsed == CutMethod.Wedge ? "V-CUT / WEDGE" : "BURN CUT";
+        (HoleGroupType Group, string Label, double DirX, double DirY)[] callouts =
+        [
+            (HoleGroupType.Cut,       cutLabel,                   -1.0,  0.0),
+            (HoleGroupType.Empty,     "EMPTY / RELIEF HOLES",     -1.0,  0.6),
+            (HoleGroupType.Stoping,   "STOPING HOLES",             1.0,  0.0),
+            (HoleGroupType.Auxiliary, "LINE CONTOUR (2ND ROW)",   -1.0,  1.0),
+            (HoleGroupType.Contour,   "BLASTING CONTOUR",          0.0,  1.0),
+            (HoleGroupType.Lifter,    "LIFTER HOLES",              0.0, -1.0),
+        ];
+
+        foreach (var (group, label, dirX, dirY) in callouts)
+        {
+            List<BlastHole> holes = [.. design.Pattern.Holes.Where(h => h.Group == group)];
+            if (holes.Count == 0) continue;
+
+            double norm = Math.Sqrt(dirX * dirX + dirY * dirY);
+            double ndx = dirX / norm, ndy = dirY / norm;
+            BlastHole anchor = holes.MaxBy(h => h.X * ndx + h.Y * ndy)!;
+            double lx = anchor.X + ndx * 0.9;
+            double ly = anchor.Y + ndy * 0.9;
+            e.Add(Line("ZONE_LINES", anchor.X, anchor.Y, lx, ly));
+            e.Add(Text("ZONE_LINES", lx, ly, 0.09, label));
+        }
+    }
+
+    private static IEnumerable<List<BlastHole>> CutStageGroups(IEnumerable<BlastHole> holes) =>
+        holes.Where(h => h.Group == HoleGroupType.Cut)
+            .GroupBy(CutStageKey)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => SortByAngle(g.ToList()));
+
+    private static string CutStageKey(BlastHole hole)
+    {
+        string remarks = hole.Remarks;
+        if (remarks.Contains("first square", StringComparison.OrdinalIgnoreCase)) return "01-first";
+        if (remarks.Contains("second square", StringComparison.OrdinalIgnoreCase)) return "02-second";
+        if (remarks.Contains("third square", StringComparison.OrdinalIgnoreCase)) return "03-third";
+        if (remarks.Contains("fourth square", StringComparison.OrdinalIgnoreCase)) return "04-fourth";
+        if (remarks.Contains("wedge", StringComparison.OrdinalIgnoreCase)) return "01-wedge-" + hole.DelayNumber.ToString(CultureInfo.InvariantCulture);
+        return "99-cut-" + hole.DelayNumber.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static IEnumerable<List<BlastHole>> RowGroups(IEnumerable<BlastHole> holes, double tolerance)
+    {
+        double tol = Math.Max(0.05, tolerance);
+        return holes
+            .GroupBy(h => (int)Math.Round(h.Y / tol))
+            .OrderBy(g => g.Average(h => h.Y))
+            .Select(g => g.OrderBy(h => h.X).ToList())
+            .Where(g => g.Count >= 2);
+    }
+
+    private static IEnumerable<List<BlastHole>> PerimeterRuns(IEnumerable<BlastHole> holes)
+    {
+        List<BlastHole> list = holes.ToList();
+        if (list.Count < 2) yield break;
+
+        foreach (IGrouping<string, BlastHole> group in list.GroupBy(PerimeterKey).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            List<BlastHole> sorted = SortByAngle(group.ToList());
+            if (sorted.Count >= 2) yield return sorted;
+        }
+    }
+
+    private static string PerimeterKey(BlastHole hole)
+    {
+        string remarks = hole.Remarks;
+        if (remarks.Contains("second contour", StringComparison.OrdinalIgnoreCase)) return "second-contour";
+        if (remarks.Contains("crown", StringComparison.OrdinalIgnoreCase)) return "contour-crown";
+        if (remarks.Contains("wall", StringComparison.OrdinalIgnoreCase)) return "contour-wall";
+        return hole.Group.ToString();
+    }
+
+    private static List<BlastHole> SortByAngle(List<BlastHole> holes)
+    {
+        if (holes.Count <= 2) return holes.OrderBy(h => h.X).ThenBy(h => h.Y).ToList();
+        double cx = holes.Average(h => h.X);
+        double cy = holes.Average(h => h.Y);
+        return holes.OrderBy(h => Math.Atan2(h.Y - cy, h.X - cx)).ToList();
+    }
+
+    private static void AddSplitRow(List<string> e, IReadOnlyList<BlastHole> row)
+    {
+        if (row.Count < 2) return;
+        double[] gaps = row.Zip(row.Skip(1), (a, b) => Math.Abs(b.X - a.X)).Where(g => g > 1e-6).OrderBy(g => g).ToArray();
+        double median = gaps.Length == 0 ? 0.0 : gaps[gaps.Length / 2];
+        double maxGap = Math.Max(1.6, median * 1.65);
+        for (int i = 0; i < row.Count - 1; i++)
+        {
+            if (Math.Abs(row[i + 1].X - row[i].X) > maxGap) continue;
+            e.Add(Line("ZONE_LINES", row[i].X, row[i].Y, row[i + 1].X, row[i + 1].Y));
+        }
+    }
+
+    private static void AddConnectedRun(List<string> e, IReadOnlyList<BlastHole> holes, bool close)
+    {
+        if (holes.Count < 2) return;
+        for (int i = 0; i < holes.Count - 1; i++)
+        {
+            e.Add(Line("ZONE_LINES", holes[i].X, holes[i].Y, holes[i + 1].X, holes[i + 1].Y));
+        }
+        if (close && holes.Count > 2)
+        {
+            e.Add(Line("ZONE_LINES", holes[^1].X, holes[^1].Y, holes[0].X, holes[0].Y));
+        }
+    }
+
+    private static void AddDelaySequenceOverlay(List<string> e, BlastDesign design)
+    {
+        List<(string Label, double X, double Y, double Charge, int Count)> groups = design.Pattern.Holes
+            .Where(h => !h.IsEmpty && h.ChargeKg > 0)
+            .GroupBy(h => h.DelayTimeMs > 0 ? Math.Round(h.DelayTimeMs, 3) : h.DelayNumber)
+            .OrderBy(g => g.Key)
+            .Select(g => (
+                DelayGroupLabel(g),
+                g.Average(h => h.X),
+                g.Average(h => h.Y),
+                g.Sum(h => h.ChargeKg),
+                g.Count()))
+            .ToList();
+        if (groups.Count == 0) return;
+
+        e.Add(Text("DELAYS", groups[0].X + 0.10, groups[0].Y + 0.12, 0.07, "FIRING SEQUENCE"));
+        for (int i = 0; i < groups.Count; i++)
+        {
+            (string label, double x, double y, _, _) = groups[i];
+            e.Add(Circle("DELAYS", x, y, 0.055));
+            e.Add(Text("DELAYS", x + 0.07, y + 0.05, 0.07, label));
+            if (i == 0) continue;
+
+            (string previousLabel, double px, double py, _, _) = groups[i - 1];
+            double distance = Math.Sqrt(Math.Pow(x - px, 2) + Math.Pow(y - py, 2));
+            if (distance < 0.15) continue;
+
+            e.Add(Line("DELAYS", px, py, x, y));
+            AddArrowHead(e, px, py, x, y);
+            e.Add(Text("DELAYS", (px + x) / 2.0, (py + y) / 2.0, 0.055, $"{previousLabel}>{label}"));
+        }
+    }
+
+    private static string DelayGroupLabel(IEnumerable<BlastHole> holes)
+    {
+        string[] labels = holes
+            .Select(DelayReviewCsvExporter.FormatDetonatorLabel)
+            .Where(label => !string.Equals(label, "Relief", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (labels.Length == 0) return "Relief";
+        return labels.Length == 1 ? labels[0] : string.Join("/", labels);
+    }
+
+    private static void AddArrowHead(List<string> e, double x1, double y1, double x2, double y2)
+    {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double length = Math.Sqrt(dx * dx + dy * dy);
+        if (length <= 1e-9) return;
+
+        double ux = dx / length;
+        double uy = dy / length;
+        double size = 0.10;
+        double bx = x2 - ux * size;
+        double by = y2 - uy * size;
+        double nx = -uy;
+        double ny = ux;
+        e.Add(Line("DELAYS", x2, y2, bx + nx * size * 0.45, by + ny * size * 0.45));
+        e.Add(Line("DELAYS", x2, y2, bx - nx * size * 0.45, by - ny * size * 0.45));
+    }
+
+    private static void AddDelayTable(List<string> e, BlastDesign design, double x, double y)
+    {
+        e.Add(Text("DELAYS", x, y, 0.10, "FIRING DELAY REVIEW"));
+        y -= 0.18;
+        e.Add(Text("DELAYS", x, y, 0.065, "Delay | label | time/int ms | holes | kg | PPV | zones | action"));
+        y -= 0.16;
+        IReadOnlyList<DelayReviewRow> rows = DelayReviewCsvExporter.BuildRows(design);
+        for (int i = 0; i < rows.Count && i < 10; i++)
+        {
+            DelayReviewRow row = rows[i];
+            string delay = row.DelayNumber > 0 ? $"D{row.DelayNumber}" : "Relief";
+            e.Add(Text("DELAYS", x, y, 0.062, $"{delay} | {row.DetonatorLabel} | {F(row.TimeMs,0)}/{F(row.IntervalMs,0)} | {row.HoleCount} | {F(row.ChargeKg,2)} | {F(row.PpvMmPerSecond,2)} | {row.Groups} | {row.Action}"));
+            y -= 0.145;
+            if (i < 4)
+            {
+                e.Add(Text("DELAYS", x + 0.08, y, 0.055, $"Holes: {row.HoleIds}"));
+                y -= 0.12;
+            }
+        }
+        if (rows.Count > 10)
+        {
+            e.Add(Text("DELAYS", x, y, 0.060, $"See HTML report for {rows.Count - 10} additional delay groups."));
+        }
+    }
+
+    private static int DxfDelayZoneRank(HoleGroupType group) => group switch
+    {
+        HoleGroupType.Cut => 1,
+        HoleGroupType.Auxiliary => 2,
+        HoleGroupType.Stoping => 3,
+        HoleGroupType.Contour => 4,
+        HoleGroupType.Lifter => 5,
+        _ => 9
+    };
+
+    private static string DxfHoleIdSample(IReadOnlyList<BlastHole> holes)
+    {
+        const int take = 8;
+        string sample = string.Join(", ", holes.Take(take).Select(h => h.HoleId));
+        return holes.Count <= take ? sample : sample + $" ... +{holes.Count - take}";
+    }
+
+    private static string DxfDelayReviewAction(bool chargeOk, bool ppvOk, bool sequenceOk, bool mixedZones)
+    {
+        if (!sequenceOk) return "Review order";
+        if (!chargeOk && !ppvOk) return "Split delay/reduce charge";
+        if (!chargeOk) return "Split delay";
+        if (!ppvOk) return "Reduce charge";
+        if (mixedZones) return "Mixed zones - review";
+        return "OK";
+    }
+
+    private static void AddCutStageTable(List<string> e, BlastDesign design, double x, double y)
+    {
+        IReadOnlyList<CutStageSummary> stages = DesignEngine.SummarizeCutStages(design);
+        e.Add(Text("SUMMARY", x, y, 0.10, "CUT DESIGN STAGES"));
+        y -= 0.2;
+        if (stages.Count == 0)
+        {
+            e.Add(Text("SUMMARY", x, y, 0.075, "No staged cut information available."));
+            return;
+        }
+
+        foreach (CutStageSummary stage in stages.OrderBy(s => s.StageOrder).Take(8))
+        {
+            string delay = stage.DelayNumber > 0 ? $"D{stage.DelayNumber}" : "Relief";
+            string side = stage.SideLengthM > 0 ? $"side {F(stage.SideLengthM,2)} m" : "relief core";
+            string burden = stage.BurdenM > 0 ? $"B {F(stage.BurdenM,2)} m" : "B -";
+            e.Add(Text("SUMMARY", x, y, 0.075, $"{stage.StageName}: {delay} | {stage.HoleCount} holes | {side} | {burden} | {F(stage.TotalChargeKg,2)} kg"));
+            y -= 0.16;
+        }
+
+        if (stages.Count > 8)
+        {
+            e.Add(Text("SUMMARY", x, y, 0.070, $"See report for {stages.Count - 8} additional cut stages."));
+        }
+    }
+
+    private static void AddGroupQuantityTable(List<string> e, BlastDesign design, double x, double y)
+    {
+        e.Add(Text("SUMMARY", x, y, 0.10, "HOLE GROUP QUANTITIES"));
+        y -= 0.2;
+        foreach (IGrouping<HoleGroupType, BlastHole> group in design.Pattern.Holes.GroupBy(h => h.Group).OrderBy(g => g.Key.ToString()))
+        {
+            e.Add(Text("SUMMARY", x, y, 0.08, $"{group.Key}: {group.Count()} holes | {F(group.Sum(h => h.Length),1)} m | {F(group.Sum(h => h.ChargeKg),2)} kg"));
+            y -= 0.16;
+        }
+    }
+
+    private static void AddBlastParameterTable(List<string> e, BlastDesign design, double x, double y)
+    {
+        e.Add(Text("CHARGING", x, y, 0.10, "BLAST PARAMETER SCHEDULE / CUT DESIGN STAGES"));
+        y -= 0.18;
+        e.Add(Text("CHARGING", x, y, 0.060, "ZONE / STAGE | DELAY | DEPTH | HOLES | CART./HOLE | KG/HOLE | SUBTOTAL"));
+        y -= 0.15;
+        foreach (BlastParameterRow row in EngineeringBlastParameterSchedule.Build(design))
+        {
+            string cartridges = row.AverageCartridges > 0 ? F(row.AverageCartridges, 1) : "-";
+            string charge = row.AverageChargeKg > 0 ? F(row.AverageChargeKg, 2) : "-";
+            string subtotal = row.TotalChargeKg > 0 ? F(row.TotalChargeKg, 2) : "-";
+            e.Add(Text("CHARGING", x, y, 0.060,
+                $"{row.Name} | {row.Delay} | {F(row.AverageLengthM,2)} m | {row.HoleCount} | {cartridges} | {charge} | {subtotal}"));
+            y -= 0.14;
+        }
+        e.Add(Text("CHARGING", x, y, 0.065,
+            $"TOTAL: {design.TotalHoles} holes | {F(design.TotalExplosiveKg,2)} kg | SC {F(design.SpecificCharge,2)} kg/m3"));
+    }
+
+    private static void AddChargeCombinationTable(List<string> e, BlastDesign design, double x, double y)
+    {
+        List<IGrouping<string, BlastHole>> combinations = design.Pattern.Holes
+            .Where(h => !string.IsNullOrWhiteSpace(h.ChargeCombinationId))
+            .GroupBy(h => h.ChargeCombinationId)
+            .OrderBy(g => g.Key)
+            .ToList();
+
+        e.Add(Text("CHARGING", x, y, 0.10, "CHARGE COMBINATIONS"));
+        y -= 0.2;
+        if (combinations.Count == 0)
+        {
+            e.Add(Text("CHARGING", x, y, 0.075, "No charged-hole combinations assigned."));
+            return;
+        }
+
+        foreach (IGrouping<string, BlastHole> group in combinations.Take(10))
+        {
+            double bottomKg = group.Average(h => h.BottomChargeKg);
+            double columnKg = group.Average(h => h.ColumnChargeKg);
+            double bottomLength = group.Average(h => h.BottomChargeLength);
+            double columnLength = group.Average(h => h.ColumnChargeLength);
+            string groups = string.Join("/", group.Select(h => Prefix(h.Group)).Distinct().OrderBy(v => v));
+            e.Add(Text("CHARGING", x, y, 0.075, $"{group.Key}: {group.Count()} holes {groups} | Btm {F(bottomKg,2)} kg/{F(bottomLength,2)} m | Col {F(columnKg,2)} kg/{F(columnLength,2)} m"));
+            y -= 0.16;
+        }
+
+        if (combinations.Count > 10)
+        {
+            e.Add(Text("CHARGING", x, y, 0.070, $"See schedule for {combinations.Count - 10} additional charge combinations."));
+        }
+    }
+
+    /// <summary>Lowest Y (group codes 20/21) of the entities written from <paramref name="start"/> on.</summary>
+    private static double LowestDrawnY(List<string> e, int start)
+    {
+        double lowest = 0;
+        for (int i = start; i < e.Count; i++)
+        {
+            string[] codes = e[i].Split("\r\n");
+            for (int k = 0; k + 1 < codes.Length; k += 2)
+            {
+                if ((codes[k] == "20" || codes[k] == "21") &&
+                    double.TryParse(codes[k + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+                {
+                    lowest = Math.Min(lowest, y);
+                }
+            }
+        }
+        return lowest;
+    }
+
+    private static string Prefix(HoleGroupType group) => group switch
+    {
+        HoleGroupType.Cut => "Cut",
+        HoleGroupType.Empty => "Empty",
+        HoleGroupType.Stoping => "Stop",
+        HoleGroupType.Contour => "Cont",
+        HoleGroupType.Lifter => "Lift",
+        _ => group.ToString()
+    };
+
+    private static void AddEngineeringNotes(List<string> e, BlastDesign design, double x, double y)
+    {
+        e.Add(Text("NOTES", x, y, 0.08, "NOTES: Coordinates are face coordinates with real XYZ schedule. Final charging and firing must be approved by competent engineer."));
+        e.Add(Text("NOTES", x, y - 0.16, 0.08, "Contour charging, wet-hole explosive suitability, and vibration limits shall be checked against site conditions."));
+        e.Add(Text("NOTES", x, y - 0.34, 0.08, $"WARNING COUNT: {design.Warnings.Count} | Decision-support only; review warnings before field execution."));
+        double lineY = y - 0.50;
+        foreach (DesignWarning warning in design.Warnings.OrderByDescending(w => w.Severity).Take(4))
+        {
+            e.Add(Text("NOTES", x, lineY, 0.07, $"{warning.Code} [{warning.Severity}] {warning.Message}"));
+            lineY -= 0.13;
+        }
+        if (design.Warnings.Count > 4)
+        {
+            e.Add(Text("NOTES", x, lineY, 0.07, $"See HTML/PDF report for {design.Warnings.Count - 4} additional warnings."));
+        }
+    }
+
+    private static void AddDimensionLines(List<string> e, ExportGeometry g, BlastDesign design)
+    {
+        double halfW = g.Width / 2.0;
+        const double gap = 0.06;
+        const double ext = 0.05;
+        const double tick = 0.04;
+        const double dimOffset = 0.46;
+
+        // Width dimension (horizontal) above the crown
+        double wDimY = g.Height + dimOffset;
+        e.Add(Line("DIMENSIONS", -halfW, wDimY, halfW, wDimY));
+        e.Add(Line("DIMENSIONS", -halfW, g.Height + gap, -halfW, wDimY + ext));
+        e.Add(Line("DIMENSIONS",  halfW, g.Height + gap,  halfW, wDimY + ext));
+        e.Add(Line("DIMENSIONS", -halfW, wDimY - tick, -halfW, wDimY + tick));
+        e.Add(Line("DIMENSIONS",  halfW, wDimY - tick,  halfW, wDimY + tick));
+        int widthMm = (int)Math.Round(g.Width * 1000);
+        e.Add(Text("DIMENSIONS", 0, wDimY + 0.02, 0.09, $"W = {widthMm} mm"));
+
+        // Height dimension (vertical) to the right of the tunnel
+        double hDimX = halfW + dimOffset;
+        e.Add(Line("DIMENSIONS", hDimX, 0, hDimX, g.Height));
+        e.Add(Line("DIMENSIONS", halfW + gap, 0,        hDimX + ext, 0));
+        e.Add(Line("DIMENSIONS", halfW + gap, g.Height, hDimX + ext, g.Height));
+        e.Add(Line("DIMENSIONS", hDimX - tick, 0,        hDimX + tick, 0));
+        e.Add(Line("DIMENSIONS", hDimX - tick, g.Height, hDimX + tick, g.Height));
+        int heightMm = (int)Math.Round(g.Height * 1000);
+        e.Add(Text("DIMENSIONS", hDimX + 0.06, g.Height / 2.0, 0.09, $"H = {heightMm} mm"));
+
+        // Representative ring burden chain through the crown, matching the Round Sheet.
+        List<double> levels = design.Pattern.Holes
+            .Where(h => h.Group == HoleGroupType.Contour || h.ProductionRingIndex >= 0)
+            .GroupBy(h => h.Group == HoleGroupType.Contour ? -1 : h.ProductionRingIndex)
+            .Select(group => group.Max(h => h.Y))
+            .OrderByDescending(value => value)
+            .ToList();
+        BlastHole? topCut = design.Pattern.Holes.Where(h => h.Group is HoleGroupType.Cut or HoleGroupType.Empty)
+            .OrderByDescending(h => h.Y).FirstOrDefault();
+        if (topCut is not null) levels.Add(topCut.Y);
+        levels = levels.DistinctBy(value => Math.Round(value, 2)).OrderByDescending(value => value).ToList();
+        const double chainX = 0.12;
+        for (int index = 1; index < levels.Count; index++)
+        {
+            double upper = levels[index - 1], lower = levels[index];
+            e.Add(Line("DIMENSIONS", chainX, upper, chainX, lower));
+            e.Add(Line("DIMENSIONS", chainX - tick, upper, chainX + tick, upper));
+            e.Add(Line("DIMENSIONS", chainX - tick, lower, chainX + tick, lower));
+            e.Add(Text("DIMENSIONS", chainX + 0.05, (upper + lower) / 2.0, 0.07,
+                $"{Math.Abs(upper - lower) * 1000:F0}"));
+        }
+
+        List<BlastHole> crownContour = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Contour)
+            .OrderByDescending(h => h.Y).Take(5).OrderBy(h => h.X).ToList();
+        if (crownContour.Count >= 2)
+        {
+            (BlastHole A, BlastHole B) pair = crownContour.Zip(crownContour.Skip(1), (a, b) => (A: a, B: b))
+                .OrderBy(pair => Math.Abs((pair.A.X + pair.B.X) / 2.0)).First();
+            e.Add(Line("DIMENSIONS", pair.A.X, pair.A.Y, pair.B.X, pair.B.Y));
+            e.Add(Text("DIMENSIONS", (pair.A.X + pair.B.X) / 2.0, Math.Max(pair.A.Y, pair.B.Y) + 0.10, 0.08,
+                $"S = {HoleDistance(pair.A, pair.B) * 1000:F0} TYP"));
+        }
+
+        List<BlastHole> lifters = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Lifter).OrderBy(h => h.X).ToList();
+        if (lifters.Count >= 2)
+        {
+            int middle = Math.Max(0, lifters.Count / 2 - 1);
+            BlastHole a = lifters[middle], b = lifters[Math.Min(lifters.Count - 1, middle + 1)];
+            e.Add(Line("DIMENSIONS", a.X, a.Y - 0.10, b.X, b.Y - 0.10));
+            e.Add(Text("DIMENSIONS", (a.X + b.X) / 2.0, Math.Min(a.Y, b.Y) - 0.18, 0.08,
+                $"LIFTER S = {HoleDistance(a, b) * 1000:F0} TYP"));
+        }
+
+        BlastHole? relief = design.Pattern.Holes.FirstOrDefault(h => h.IsEmpty);
+        BlastHole? nearestCut = relief is null ? null : design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Cut)
+            .OrderBy(h => HoleDistance(h, relief)).FirstOrDefault();
+        if (relief is not null && nearestCut is not null)
+        {
+            e.Add(Line("DIMENSIONS", relief.X, relief.Y, nearestCut.X, nearestCut.Y));
+            e.Add(Text("DIMENSIONS", (relief.X + nearestCut.X) / 2.0, (relief.Y + nearestCut.Y) / 2.0 + 0.08,
+                0.07, $"B1 = {HoleDistance(relief, nearestCut) * 1000:F0}"));
+            e.Add(Text("DIMENSIONS", relief.X + 0.08, relief.Y + 0.08, 0.07,
+                $"RELIEF DIA {design.Input.EmptyHoleDiameter:0}"));
+        }
+        else
+        {
+            List<BlastHole> vCut = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Cut).OrderBy(h => h.X).ToList();
+            if (vCut.Count >= 2)
+            {
+                BlastHole left = vCut.First(), right = vCut.Last();
+                e.Add(Line("DIMENSIONS", left.X, left.Y, right.X, right.Y));
+                e.Add(Text("DIMENSIONS", 0, Math.Min(left.Y, right.Y) - 0.12, 0.07,
+                    $"V COLLAR = {Math.Abs(right.X - left.X) * 1000:F0}"));
+            }
+        }
+        e.Add(Text("DIMENSIONS", -halfW, -0.42, 0.08,
+            $"DRILLED LENGTH = {design.Pattern.Holes.Where(h => !h.IsEmpty).DefaultIfEmpty().Max(h => h?.Length ?? 0) * 1000:F0}; " +
+            $"ADVANCE = {design.Input.Advance * 1000:F0}; LOOKOUT = {design.Input.LookoutAngle:0.#} DEG"));
+    }
+
+    private static double HoleDistance(BlastHole a, BlastHole b) =>
+        Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+
+    private static void AddSectionCutPlaneMarkers(List<string> e, ExportGeometry g)
+    {
+        double minX = g.Outline.Count > 0 ? g.Outline.Min(p => p.X) : -g.Width / 2.0;
+        double maxX = g.Outline.Count > 0 ? g.Outline.Max(p => p.X) : g.Width / 2.0;
+        double minY = g.Outline.Count > 0 ? g.Outline.Min(p => p.Y) : 0.0;
+        double maxY = g.Outline.Count > 0 ? g.Outline.Max(p => p.Y) : g.Height;
+        const double handle = 0.045;
+        const double labelSize = 0.09;
+
+        e.Add(Line("SECTION_CUT", minX, 0, maxX, 0));
+        e.Add(Circle("SECTION_CUT", minX, 0, handle));
+        e.Add(Circle("SECTION_CUT", maxX, 0, handle));
+        e.Add(Text("SECTION_CUT", minX + 0.08, 0.08, labelSize, "H-H"));
+
+        e.Add(Line("SECTION_CUT", 0, minY, 0, maxY));
+        e.Add(Circle("SECTION_CUT", 0, minY, handle));
+        e.Add(Circle("SECTION_CUT", 0, maxY, handle));
+        e.Add(Text("SECTION_CUT", 0.08, maxY - 0.12, labelSize, "V-V"));
+    }
+
+    private static void AddSectionElevationDxf(List<string> e, BlastDesign design, ExportGeometry g)
+    {
+        List<BlastHole> drillHoles = design.Pattern.Holes.Where(h => !h.IsEmpty).ToList();
+        if (drillHoles.Count == 0) return;
+        double maxAdvance = drillHoles.Max(h => h.BottomAdvance);
+        if (maxAdvance <= 0) return;
+
+        const double headerY = -2.1;
+        const double faceY   = -2.4;
+        double bottomY = faceY - maxAdvance - 0.3;
+        double leftX   = -g.Radius - 0.1;
+        double rightX  =  g.Radius + 0.1;
+
+        e.Add(Text("SECTION_VIEW", leftX, headerY, 0.12, "H-H SECTION - HOLE PROFILE"));
+        e.Add(Text("SECTION_VIEW", leftX, headerY - 0.18, 0.09,
+            $"Collar at face; bottom at depth | Design advance: {F(design.Input.Advance, 2)} m | Max drill length: {F(maxAdvance, 2)} m"));
+
+        // Border box
+        e.Add(Line("SECTION_VIEW", leftX, faceY,   rightX, faceY));
+        e.Add(Line("SECTION_VIEW", leftX, bottomY, rightX, bottomY));
+        e.Add(Line("SECTION_VIEW", leftX, faceY,   leftX,  bottomY));
+        e.Add(Line("SECTION_VIEW", rightX, faceY,  rightX, bottomY));
+        e.Add(Text("SECTION_VIEW", leftX + 0.02, faceY - 0.11, 0.08, "FACE"));
+
+        // Depth tick marks on left axis every 0.5 m
+        for (double d = 0.5; d <= maxAdvance + 0.05; d += 0.5)
+        {
+            double tickY = faceY - d;
+            e.Add(Line("SECTION_VIEW", leftX, tickY, leftX - 0.08, tickY));
+            e.Add(Text("SECTION_VIEW", leftX - 0.42, tickY - 0.04, 0.07, $"{d:F1}m"));
+        }
+
+        // Tunnel centre-line trace
+        e.Add(Line("SECTION_VIEW", 0, faceY, 0, bottomY));
+
+        // Hole traces
+        foreach (BlastHole h in drillHoles)
+        {
+            e.Add(Line("SECTION_VIEW", h.X, faceY, h.BottomX, faceY - h.BottomAdvance));
+            e.Add(Circle("SECTION_VIEW", h.X, faceY, 0.02));
+        }
+    }
+
+    private static void AddVerticalSectionDxf(List<string> e, BlastDesign design, ExportGeometry g)
+    {
+        List<BlastHole> drillHoles = design.Pattern.Holes.Where(h => !h.IsEmpty).ToList();
+        if (drillHoles.Count == 0) return;
+        double maxAdvance = drillHoles.Max(h => h.BottomAdvance);
+        if (maxAdvance <= 0) return;
+
+        double minY = g.Outline.Count > 0 ? g.Outline.Min(p => p.Y) : 0;
+        double maxY = g.Outline.Count > 0 ? g.Outline.Max(p => p.Y) : g.Height;
+        double leftX = g.Radius + 0.75;
+        double rightX = leftX + Math.Max(1.0, maxAdvance);
+        double bottomY = -2.4 - maxAdvance - 0.3;
+        double topY = -2.4;
+        double scaleY = (topY - bottomY) / Math.Max(0.1, maxY - minY);
+        double MapY(double y) => bottomY + (y - minY) * scaleY;
+
+        e.Add(Text("SECTION_VIEW", leftX, topY + 0.34, 0.12, "V-V SECTION - ELEVATION VS DEPTH"));
+        e.Add(Text("SECTION_VIEW", leftX, topY + 0.16, 0.09, "Left edge = face; right edge = hole bottom at advance"));
+        e.Add(Line("SECTION_VIEW", leftX, bottomY, rightX, bottomY));
+        e.Add(Line("SECTION_VIEW", leftX, topY, rightX, topY));
+        e.Add(Line("SECTION_VIEW", leftX, bottomY, leftX, topY));
+        e.Add(Line("SECTION_VIEW", rightX, bottomY, rightX, topY));
+        e.Add(Text("SECTION_VIEW", leftX + 0.02, topY - 0.11, 0.08, "FACE"));
+
+        for (double d = 0.5; d <= maxAdvance + 0.05; d += 0.5)
+        {
+            double tickX = leftX + d / maxAdvance * (rightX - leftX);
+            e.Add(Line("SECTION_VIEW", tickX, bottomY, tickX, bottomY - 0.07));
+            e.Add(Text("SECTION_VIEW", tickX - 0.08, bottomY - 0.18, 0.06, $"{d:F1}m"));
+        }
+
+        foreach (BlastHole h in drillHoles)
+        {
+            double holeDepth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
+            if (holeDepth <= 0) continue;
+            double sx2 = leftX + holeDepth / maxAdvance * (rightX - leftX);
+            e.Add(Line("SECTION_VIEW", leftX, MapY(h.Y), sx2, MapY(h.BottomY)));
+            e.Add(Circle("SECTION_VIEW", leftX, MapY(h.Y), 0.02));
+        }
+    }
+
+    private static void AddOutline(List<string> e, ExportGeometry g)
+    {
+        if (g.Outline.Count < 2) return;
+        for (int i = 0; i < g.Outline.Count - 1; i++)
+        {
+            ProfilePoint a = g.Outline[i];
+            ProfilePoint b = g.Outline[i + 1];
+            e.Add(Line("OUTLINE", a.X, a.Y, b.X, b.Y));
+        }
+    }
+
+    private static string Line(string layer, double x1, double y1, double x2, double y2) => $"0\r\nLINE\r\n8\r\n{layer}\r\n10\r\n{F(x1)}\r\n20\r\n{F(y1)}\r\n30\r\n0\r\n11\r\n{F(x2)}\r\n21\r\n{F(y2)}\r\n31\r\n0";
+    private static string Circle(string layer, double x, double y, double r) => $"0\r\nCIRCLE\r\n8\r\n{layer}\r\n10\r\n{F(x)}\r\n20\r\n{F(y)}\r\n30\r\n0\r\n40\r\n{F(r)}";
+    private static string Text(string layer, double x, double y, double size, string value) => $"0\r\nTEXT\r\n8\r\n{layer}\r\n10\r\n{F(x)}\r\n20\r\n{F(y)}\r\n30\r\n0\r\n40\r\n{F(size)}\r\n1\r\n{DxfText(value)}";
+    private static string DxfText(string value)
+    {
+        string clean = new(value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Select(c => c is >= ' ' and <= '~' ? c : '?').ToArray());
+        while (clean.Contains("  ", StringComparison.Ordinal)) clean = clean.Replace("  ", " ", StringComparison.Ordinal);
+        return clean.Length <= 240 ? clean : clean[..237] + "...";
+    }
+    private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+}
+
+internal sealed record ExportGeometry(GeometryType GeometryType, double Width, double Height, double Radius, double Springline, List<ProfilePoint> Outline)
+{
+    public static ExportGeometry Compute(DesignInput input)
+    {
+        TunnelSectionProfile profile = TunnelSectionCatalog.Build(input);
+        double radius = profile.Parameters.GetValueOrDefault("Radius", profile.Parameters.GetValueOrDefault("CrownRadius", profile.Width / 2.0));
+        double springline = profile.Parameters.GetValueOrDefault("SpringlineY", profile.Parameters.GetValueOrDefault("InvertCornerY", 0));
+        return new ExportGeometry(input.GeometryType, profile.Width, profile.Height, radius, springline, profile.SampledBoundary);
+    }
+}
+
+public static class SampleExporter
+{
+    public static void ExportSamples(string outputDir, Func<DesignInput, BlastDesign> calculate)
+    {
+        Directory.CreateDirectory(outputDir);
+        Export(outputDir, "sample_horseshoe_burn", new DesignInput(), calculate);
+        Export(outputDir, "sample_jackhammer_auto_wedge", new DesignInput { DrawingNo = "DB-JH-001", DrillingEquipment = DrillingEquipment.Jackhammer, Advance = 2.0 }, calculate);
+        Export(outputDir, "sample_circular_tunnel", new DesignInput { DrawingNo = "DB-CIR-001", GeometryType = GeometryType.CircularTunnel, Width = 5.5, Height = 5.5 }, calculate);
+        Export(outputDir, "sample_rectangular_tunnel", new DesignInput { DrawingNo = "DB-REC-001", GeometryType = GeometryType.RectangularTunnel, Width = 5.2, Height = 4.8, CutMethod = CutMethod.Wedge }, calculate);
+        Export(outputDir, "sample_circular_shaft", new DesignInput { DrawingNo = "DB-SH-001", GeometryType = GeometryType.CircularShaft, Width = 5.0, Height = 5.0, DrillingEquipment = DrillingEquipment.ShaftDrill }, calculate);
+    }
+
+    private static void Export(string dir, string name, DesignInput input, Func<DesignInput, BlastDesign> calculate)
+    {
+        BlastDesign design = calculate(input);
+        DxfExporter.Write(Path.Combine(dir, name + ".dxf"), design);
+        CsvExporter.Write(Path.Combine(dir, name + ".csv"), design);
+        HtmlReportExporter.Write(Path.Combine(dir, name + ".html"), design);
+        PdfReportExporter.Write(Path.Combine(dir, name + ".pdf"), design);
+    }
+}
+
+internal static class CsvCell
+{
+    // Quote cells containing separators and defuse formula starts (= + - @ TAB CR) so free text
+    // cannot run as a spreadsheet formula. A cell that is a plain invariant number ("-12.5", "+3")
+    // is written unchanged, otherwise every negative coordinate would break. A defused cell gets a
+    // leading apostrophe; Unescape removes exactly that one apostrophe on import.
+    public static string Escape(string? value)
+    {
+        value ??= "";
+        if (NeedsPrefix(value) && !IsPlainNumber(value))
+            value = "'" + value;
+        return value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+    }
+
+    public static string Unescape(string value) =>
+        value.Length > 1 && value[0] == '\'' && NeedsPrefix(value[1..]) ? value[1..] : value;
+
+    private static bool IsFormulaStart(char c) => c is '=' or '+' or '-' or '@' or '\t' or '\r';
+
+    // Apostrophes followed by a formula start also need a prefix, so that Unescape(Escape(x)) == x for every x.
+    private static bool NeedsPrefix(string value)
+    {
+        int i = 0;
+        while (i < value.Length && value[i] == '\'') i++;
+        return i < value.Length && IsFormulaStart(value[i]);
+    }
+
+    private static bool IsPlainNumber(string value) =>
+        double.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
+            CultureInfo.InvariantCulture, out double d) && double.IsFinite(d);
+}

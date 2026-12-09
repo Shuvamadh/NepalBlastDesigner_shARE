@@ -1,0 +1,110 @@
+using System.Text;
+using NepalBlastDesigner.Core;
+
+namespace NepalBlastDesigner.UI;
+
+/// <summary>UI-36: About, and the same page at the first start of each version, where it must be accepted.</summary>
+internal sealed class AboutDialog : Form
+{
+    private readonly CheckBox? _agree;
+
+    public static string LicenceText { get; } = ReadText("BetaLicence.txt");
+
+    public static Icon AppIcon { get; } = ReadIcon();
+
+    public AboutDialog(bool mustAccept)
+    {
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = mustAccept ? $"Welcome to {Branding.ProductName}" : $"About {Branding.ProductName}";
+        Icon = AppIcon;
+        Font = new Font("Segoe UI", 9f);
+        ClientSize = new Size(640, 560);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = mustAccept ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = mustAccept;
+
+        TableLayoutPanel layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(16) };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(layout);
+
+        layout.Controls.Add(new Label
+        {
+            Text = Branding.ProductName, Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = UiPalette.Accent, AutoSize = true
+        }, 0, 0);
+        layout.Controls.Add(new TextBox
+        {
+            Text = VersionText, ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None, BackColor = BackColor,
+            Dock = DockStyle.Fill, Height = Font.Height * 4 + 6, TabStop = false
+        }, 0, 1);
+        layout.Controls.Add(new TextBox
+        {
+            Text = $"DISCLAIMER{Environment.NewLine}{Environment.NewLine}{Branding.DisclaimerText}{Environment.NewLine}{Environment.NewLine}{LicenceText}",
+            ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 8)
+        }, 0, 2);
+
+        FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
+        Button ok = new() { Text = mustAccept ? "Start" : "Close", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.OK };
+        if (mustAccept)
+        {
+            _agree = new CheckBox { Text = "I have read the disclaimer and the evaluation licence, and I agree.", AutoSize = true };
+            _agree.CheckedChanged += (_, _) => ok.Enabled = _agree.Checked;
+            ok.Enabled = false;
+            layout.Controls.Add(_agree, 0, 3);
+            Button exit = new() { Text = "Exit", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.Cancel };
+            buttons.Controls.AddRange([exit, ok]);
+            CancelButton = exit;
+        }
+        else
+        {
+            Button copy = new() { Text = "Copy version", AutoSize = true, MinimumSize = new Size(90, 28) };
+            copy.Click += (_, _) => Clipboard.SetText(VersionText);
+            Button issues = new() { Text = "Known issues", AutoSize = true, MinimumSize = new Size(90, 28) };
+            issues.Click += (_, _) => HelpFiles.Open(this, HelpFiles.KnownIssues);
+            buttons.Controls.AddRange([ok, copy, issues]);
+            CancelButton = ok;
+        }
+        AcceptButton = ok;
+        layout.Controls.Add(buttons, 0, 4);
+    }
+
+    internal static string VersionText =>
+        $"{Branding.Tagline}{Environment.NewLine}Version {BuildInfo.Version}, build {BuildInfo.BuildId}, commit {BuildInfo.Commit}{Environment.NewLine}" +
+        $"Library version {LibraryInfo.Version} ({LibraryInfo.Date}){Environment.NewLine}Data folder: {Data.AppPaths.DataRoot}";
+
+    /// <summary>True when the user may go on: this version was accepted before, or is accepted now.</summary>
+    public static bool EnsureAccepted(Func<DialogResult>? show = null)
+    {
+        if (UserPreferences.AcceptedLicenceVersion == BuildInfo.Version) return true;
+        DialogResult result;
+        if (show is not null) result = show();
+        else
+        {
+            using AboutDialog dialog = new(mustAccept: true);
+            result = dialog.ShowDialog();
+        }
+        if (result != DialogResult.OK) return false;
+        UserPreferences.AcceptedLicenceVersion = BuildInfo.Version;
+        return true;
+    }
+
+    private static Stream Resource(string name) =>
+        typeof(AboutDialog).Assembly.GetManifestResourceStream(name) ?? throw new InvalidOperationException($"The program file is incomplete: {name} is missing.");
+
+    internal static string ReadText(string name)
+    {
+        using StreamReader reader = new(Resource(name), Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private static Icon ReadIcon()
+    {
+        using Stream stream = Resource("RoundCAD.ico");
+        return new Icon(stream);
+    }
+}

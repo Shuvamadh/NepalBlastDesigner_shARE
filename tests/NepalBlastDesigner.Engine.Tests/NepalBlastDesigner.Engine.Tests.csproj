@@ -1,0 +1,45 @@
+<Project>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Engine\NepalBlastDesigner.Engine.csproj" />
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Core\NepalBlastDesigner.Core.csproj" />
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Data\NepalBlastDesigner.Data.csproj" />
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Intelligence\NepalBlastDesigner.Intelligence.csproj" />
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Export\NepalBlastDesigner.Export.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="approved_patterns\**\*.csv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!--
+    INF-7: this project is a console Exe harness, not a Microsoft.NET.Test.Sdk test project, so
+    `dotnet test` normally no-ops silently (exit 0, no output) instead of running the named tests
+    registered in Program.cs (the list option prints them). `dotnet test` invokes the MSBuild "VSTest" target per project, and that
+    target (from the SDK's Microsoft.TestPlatform.targets, imported as part of Sdk.targets above)
+    only calls the actual VSTestTask when $(IsTestProject) == 'true' - which this harness isn't,
+    since it has no Microsoft.NET.Test.Sdk reference. Redeclaring "VSTest" here, AFTER the explicit
+    Sdk.targets import (instead of relying on the implicit Sdk="Microsoft.NET.Sdk" project-attribute
+    wrapping, which would put the SDK's own VSTest target last and override this one back), makes
+    this the last definition of "VSTest" in the merged project, so `dotnet test
+    NepalBlastDesigner.sln` actually execs the built harness and fails the whole invocation
+    (nonzero exit) when one of those tests fails - without adding a test SDK dependency or
+    restructuring the harness into [Fact]/[Test] methods.
+  -->
+  <Target Name="VSTest">
+    <Exec Command="dotnet &quot;$(TargetPath)&quot;" WorkingDirectory="$(TargetDir)" />
+  </Target>
+
+</Project>

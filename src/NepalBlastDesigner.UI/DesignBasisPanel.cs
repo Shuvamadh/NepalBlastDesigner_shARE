@@ -1,0 +1,457 @@
+﻿using System.Drawing;
+using System.Windows.Forms;
+using NepalBlastDesigner.Core;
+using NepalBlastDesigner.Engine;
+
+namespace NepalBlastDesigner.UI;
+
+internal sealed class DesignBasisValueChangedEventArgs(string key, double value) : EventArgs
+{
+    public string Key { get; } = key;
+    public double Value { get; } = value;
+}
+
+internal sealed class DesignBasisPanel : UserControl
+{
+    private readonly FlowLayoutPanel _stack = new()
+    {
+        Dock = DockStyle.Fill,
+        FlowDirection = FlowDirection.TopDown,
+        WrapContents = false,
+        AutoScroll = true,
+        Padding = new Padding(8, 6, 8, 8),
+        BackColor = UiPalette.Panel
+    };
+
+    // Text-derived metrics (UI-28): fixed 22/26/28px rows clipped text when fonts scale.
+    private static readonly Font BodyFont = new("Segoe UI", 8.25f);
+    private static readonly Font BoldFont = new("Segoe UI", 8.25f, FontStyle.Bold);
+    private static readonly Font TitleFont = new("Segoe UI", 9f, FontStyle.Bold);
+    private static readonly int RowHeight = BoldFont.Height + 5;
+    private static readonly int HeaderHeight = BoldFont.Height + 9;
+
+    private readonly Label _state = new()
+    {
+        Dock = DockStyle.Bottom,
+        Height = BodyFont.Height * 2 + 10,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Padding = new Padding(8, 0, 8, 0),
+        Font = BodyFont,
+        BackColor = Color.White,
+        ForeColor = UiPalette.MutedText
+    };
+
+    public DesignBasisPanel()
+    {
+        Dock = DockStyle.Fill;
+        Width = 345;
+        MinimumSize = new Size(315, 0);
+        BackColor = UiPalette.Panel;
+
+        Label title = new()
+        {
+            Dock = DockStyle.Top,
+            Height = TitleFont.Height + 14,
+            Text = "DESIGN BASIS",
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(9, 0, 0, 0),
+            Font = TitleFont,
+            ForeColor = UiPalette.Text,
+            BackColor = UiPalette.PanelHeader
+        };
+
+        _stack.SizeChanged += (_, _) =>
+        {
+            foreach (Control group in _stack.Controls) group.Width = GroupWidth;
+        };
+        Controls.Add(_stack);
+        Controls.Add(_state);
+        Controls.Add(title);
+    }
+
+    /// <summary>UI-46: what still blocks Compute (MainForm.ComputeMissingItems); empty when Compute is possible.</summary>
+    public IReadOnlyList<string> MissingItems { get; set; } = [];
+
+    public event EventHandler? ProjectEditRequested;
+    public event EventHandler? SectionEditRequested;
+    public event EventHandler? RockEditRequested;
+    public event EventHandler? DrillingEditRequested;
+    public event EventHandler? ExplosiveEditRequested;
+    public event EventHandler? FiringEditRequested;
+    public event EventHandler? ResultsRequested;
+    public event EventHandler? PredictedRequested;
+    public event EventHandler<DesignBasisValueChangedEventArgs>? ValueChanged;
+
+    public void LoadDesignBasis(DesignInput input, BlastDesign? design, bool stale)
+    {
+        _pending.Clear();
+        GeometryResult? geometry = TryGeometry(input);
+        bool projectComplete = !string.IsNullOrWhiteSpace(input.ProjectName) && !string.IsNullOrWhiteSpace(input.TunnelName);
+        AddGroup("Project", projectComplete, ProjectEditRequested, [
+            ("Project", Blank(input.ProjectName)),
+            ("Tunnel", Blank(input.TunnelName)),
+            ("Chainage", Blank(input.Chainage)),
+            ("Drawing", Blank(input.DrawingNo)),
+            ("Revision", Blank(input.Revision))
+        ], notReadyHint: "project name and tunnel name");
+
+        AddGroup("Section", input.SectionDefinitionConfirmed, SectionEditRequested, [
+            ("Shape", input.GeometryType.ToString()),
+            ("Width", $"{input.Width:0.###} m"),
+            ("Height", $"{input.Height:0.###} m"),
+            ("Advance (m)", $"{input.Advance:0.###}"),
+            ("Area", geometry is null ? "-" : $"{geometry.Area:0.###} m2")
+        ], new Dictionary<string, InlineNumberSpec>
+        {
+            ["Advance (m)"] = new("Advance", input.Advance, 0.1m, 15m, 2, 0.1m)
+        }, notReadyHint: "shape, size, target advance");
+
+        AddGroup("Rock", input.RockMassQualityConfirmed && BlastabilityMapper.HasRockInput(input), RockEditRequested, [
+            ("Rock type", input.RockType.ToString()),
+            ("Quality class", DoedClass(input)),
+            ("Charge demand", BlastabilityMapper.ResolveChargeDemand(input).BasisText.Replace("Charge demand = ", "")),
+            ("Q / RMR", $"{ValueOrDash(input.QValue, "0.###")} / {ValueOrDash(input.RMR, "0")}"),
+            ("Rock constant c", $"{ResolveRockConstant(input):0.###}")
+        ], notReadyHint: "rock type + Q or RMR class");
+
+        AddGroup("Drilling", input.DrillingDetailsConfirmed, DrillingEditRequested, [
+            ("Equipment", input.DrillingEquipment.ToString()),
+            ("Hole dia (mm)", $"{input.HoleDiameter:0.#}"),
+            ("Relief dia/count", $"{input.EmptyHoleDiameter:0.#} mm / {(input.EmptyHoleCount <= 0 ? "auto" : input.EmptyHoleCount)}"),
+            ("Accuracy", $"{input.DrillingAccuracyPercent:0.##} %"),
+            ("Max depth (m)", $"{input.MaxPracticalDepth:0.##}"),
+            ("Lookout (deg)", $"{input.LookoutAngle:0.##}")
+        ], new Dictionary<string, InlineNumberSpec>
+        {
+            ["Hole dia (mm)"] = new("HoleDiameter", input.HoleDiameter, 25m, 102m, 1, 1m),
+            ["Max depth (m)"] = new("MaxPracticalDepth", input.MaxPracticalDepth, 0.5m, 15m, 2, 0.1m),
+            ["Lookout (deg)"] = new("LookoutAngle", input.LookoutAngle, 0m, 15m, 1, 0.5m)
+        }, notReadyHint: "hole dia, relief dia, depth");
+
+        AddGroup("Explosive", input.ExplosiveDetailsConfirmed, ExplosiveEditRequested, [
+            ("Product", Blank(input.ExplosiveSnapshot.ProductName)),
+            ("Density", $"{input.ExplosiveSnapshot.Density:0.#} kg/m3"),
+            ("Cartridge dia", $"{input.ExplosiveSnapshot.CartridgeDiameter:0.#} mm"),
+            ("RWS", $"{input.ExplosiveSnapshot.RWS:0.#} %")
+        ], notReadyHint: "product + datasheet values");
+
+        AddGroup("Firing", input.FiringDetailsConfirmed, FiringEditRequested, [
+            ("Detonator", input.DetonatorSystem.ToString()),
+            ("Max kg/delay", $"{input.MaxChargePerDelay:0.##}"),
+            ("PPV limit", $"{input.PpvLimit:0.##} mm/s")
+        ], new Dictionary<string, InlineNumberSpec>
+        {
+            ["Max kg/delay"] = new("MaxChargePerDelay", input.MaxChargePerDelay, 0m, 500m, 2, 0.5m)
+        }, notReadyHint: "detonator, delays, PPV limit");
+
+        if (design is not null)
+        {
+            Dictionary<HoleGroupType, int> counts = design.Pattern.Holes
+                .GroupBy(h => h.Group).ToDictionary(g => g.Key, g => g.Count());
+            AddGroup("Results", true, ResultsRequested, [
+                ("State", stale ? "Stale after edits" : DesignApproval.ShortStatus(design)),
+                ("Holes", design.TotalHoles.ToString()),
+                ("Drilling", $"{design.TotalDrillingMetres:0.0} m"),
+                ("Explosive", $"{design.TotalExplosiveKg:0.0} kg"),
+                ("Specific charge", $"{design.SpecificCharge:0.###} kg/m3"),
+                ("Max kg/delay", $"{design.MaxChargePerDelayActual:0.##} kg"),
+                ("PPV", $"{design.PpvEstimate:0.##} mm/s"),
+                ("Cut / Empty", $"{counts.GetValueOrDefault(HoleGroupType.Cut)} / {counts.GetValueOrDefault(HoleGroupType.Empty)}"),
+                ("Stoping / Contour", $"{counts.GetValueOrDefault(HoleGroupType.Stoping)} / {counts.GetValueOrDefault(HoleGroupType.Contour)}"),
+                ("Lifter", counts.GetValueOrDefault(HoleGroupType.Lifter).ToString())
+            ]);
+            PredictedOutcomes predicted = design.PredictedOutcomes;
+            AddGroup("Predicted", true, PredictedRequested, [
+                ("P50/P80", $"{predicted.Fragmentation.P50M:0.###} / {predicted.Fragmentation.P80M:0.###} m"),
+                ("Oversize/fines", $"{predicted.Fragmentation.OversizePercent:0.#} / {predicted.Fragmentation.FinesPercent:0.#} %"),
+                ("Rd/burden", $"{predicted.Damage.ContourDamageRadiusM:0.###} / {predicted.Damage.ContourBurdenM:0.###} m"),
+                ("PPV", $"{predicted.Vibration.PpvMms:0.##} mm/s")
+            ]);
+        }
+
+        MarkNextStep();
+        bool allComplete = _pending.Where(g => g.Title is "Project" or "Section" or "Rock" or "Drilling" or "Explosive" or "Firing").All(g => g.Complete);
+        if (MissingItems.Count > 0)
+        {
+            _state.Text = "Needs: " + string.Join("; ", MissingItems.Take(2).Select(PlainMissing));
+            _state.ForeColor = UiPalette.MutedText;
+        }
+        else if (allComplete && (design is null || stale))
+        {
+            _state.Text = "Ready: press Compute (F5)";
+            _state.ForeColor = UiPalette.Accent;
+        }
+        else
+        {
+            _state.Text = design is null
+                ? "Draft: complete dialogs, then Compute."
+                : stale ? "Stale: input changed after compute." : "Computed: review before field use.";
+            _state.ForeColor = design is null ? UiPalette.MutedText : stale ? UiPalette.Stale : UiPalette.Ok;
+        }
+        ShowPendingGroups();
+    }
+
+    private static readonly string[] StepOrder = ["Project", "Section", "Rock", "Drilling", "Explosive", "Firing"];
+
+    private static readonly Dictionary<string, string> NextLabels = new()
+    {
+        ["Project"] = "Next: name the project",
+        ["Section"] = "Next: define the section",
+        ["Rock"] = "Next: set rock quality",
+        ["Drilling"] = "Next: set drilling",
+        ["Explosive"] = "Next: choose explosive",
+        ["Firing"] = "Next: set delays"
+    };
+
+    /// <summary>"Define: Rock Mass Quality." becomes "Rock Mass Quality".</summary>
+    private static string PlainMissing(string item)
+    {
+        string text = item.Trim();
+        if (text.StartsWith("Define:", StringComparison.OrdinalIgnoreCase)) text = text[7..].Trim();
+        return text.TrimEnd('.');
+    }
+
+    /// <summary>UI-46: the first incomplete card in step order carries the accent border and the "Next" button.</summary>
+    private void MarkNextStep()
+    {
+        string? next = StepOrder.FirstOrDefault(step => _pending.Any(g => g.Title == step && !g.Complete));
+        for (int i = 0; i < _pending.Count; i++)
+            if (_pending[i].Title == next) _pending[i] = _pending[i] with { NextLabel = NextLabels[next] };
+    }
+
+    /// <summary>
+    /// UI-31: the panel is rebuilt only when its rows change. Otherwise the values are updated in place: a rebuild on
+    /// every click of a number box took the focus away and jumped back to the top of the list.
+    /// </summary>
+    private void ShowPendingGroups()
+    {
+        string layout = string.Join("\n", _pending.Select(g => $"{g.Title}|{g.Complete}|{string.Join("|", g.Rows.Select(r => r.Label))}|{g.NextLabel}"));
+        if (layout == _layout)
+        {
+            foreach (GroupSpec group in _pending)
+                foreach ((string label, string value) in group.Rows)
+                    UpdateCell(_cells[(group.Title, label)], value, group.Editable?.GetValueOrDefault(label));
+            return;
+        }
+
+        _layout = layout;
+        _cells.Clear();
+        Control[] old = _stack.Controls.Cast<Control>().ToArray();
+        _stack.SuspendLayout();
+        _stack.Controls.Clear();
+        foreach (GroupSpec group in _pending) BuildGroup(group);
+        _stack.ResumeLayout();
+        // Disposed later: this can run inside an event of one of these controls.
+        if (IsHandleCreated) BeginInvoke(() => { foreach (Control control in old) control.Dispose(); });
+    }
+
+    private void UpdateCell(Control cell, string value, InlineNumberSpec? spec)
+    {
+        if (cell is NumericUpDown number && spec is not null)
+        {
+            decimal next = Math.Clamp((decimal)spec.Value, spec.Minimum, spec.Maximum);
+            if (number.Value == next) return;
+            _updating = true;
+            try { number.Value = next; }
+            finally { _updating = false; }
+            return;
+        }
+        if (cell.Text == value) return;
+        cell.Text = value;
+        _cellTips.SetToolTip(cell, value);
+    }
+
+    private sealed record GroupSpec(string Title, bool Complete, EventHandler? EditHandler,
+        IReadOnlyList<(string Label, string Value)> Rows, IReadOnlyDictionary<string, InlineNumberSpec>? Editable, string? NextLabel = null);
+
+    private readonly List<GroupSpec> _pending = [];
+    private readonly Dictionary<(string Group, string Label), Control> _cells = [];
+    private string? _layout;
+    private bool _updating;
+
+    private void AddGroup(string title, bool complete, EventHandler? editHandler,
+        IReadOnlyList<(string Label, string Value)> rows,
+        IReadOnlyDictionary<string, InlineNumberSpec>? editable = null,
+        string notReadyHint = "")
+    {
+        // Not-yet-defined groups showed a useless "Status | Define..." row that just
+        // repeated the Define button. Show what the dialog actually asks for instead.
+        if (!complete) rows = [("Needs", string.IsNullOrEmpty(notReadyHint) ? "open the dialog to define" : notReadyHint)];
+        _pending.Add(new GroupSpec(title, complete, editHandler, rows, complete ? editable : null));
+    }
+
+    private int GroupWidth => Math.Max(260, _stack.ClientSize.Width - 22);
+
+    private void BuildGroup(GroupSpec spec)
+    {
+        (string title, bool complete, EventHandler? editHandler, IReadOnlyList<(string Label, string Value)> rows,
+            IReadOnlyDictionary<string, InlineNumberSpec>? editable, string? nextLabel) = spec;
+        int nextHeight = nextLabel is null ? 0 : BodyFont.Height + 12;
+        Panel group = new()
+        {
+            Width = GroupWidth,
+            Height = HeaderHeight + rows.Count * RowHeight + 13 + 2 + nextHeight,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 8),
+            Padding = new Padding(0),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+
+        TableLayoutPanel layout = new()
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            Padding = new Padding(8, 5, 8, 8)
+        };
+        // UI-29: the label column sizes to its longest label ("Rock constant c", "Quality
+        // class") instead of a fixed 39%, which cut them to "Rock cons..." / "Quality cl...".
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        foreach ((string label, string value) in rows)
+        {
+            int row = layout.RowCount++;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, RowHeight));
+            layout.Controls.Add(Cell(label, true), 0, row);
+            Control cell = editable is not null && editable.TryGetValue(label, out InlineNumberSpec? number)
+                ? NumberCell(number)
+                : Cell(value, false);
+            _cells[(title, label)] = cell;
+            layout.Controls.Add(cell, 1, row);
+        }
+
+        Panel header = new()
+        {
+            Dock = DockStyle.Top,
+            Height = HeaderHeight,
+            BackColor = UiPalette.PanelHeader
+        };
+        Label headerLabel = new()
+        {
+            Dock = DockStyle.Fill,
+            Text = complete ? $"✓  {title}" : title,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(8, 0, 0, 0),
+            Font = BoldFont,
+            ForeColor = complete ? UiPalette.Ok : UiPalette.MutedText
+        };
+        Button edit = new()
+        {
+            Dock = DockStyle.Right,
+            Width = TextRenderer.MeasureText(complete ? "..." : "Define", BodyFont).Width + 24,
+            Text = complete ? "..." : "Define",
+            Font = BodyFont,
+            AutoEllipsis = false,
+            UseMnemonic = false,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiPalette.PanelHeader,
+            ForeColor = UiPalette.Accent
+        };
+        edit.FlatAppearance.BorderSize = 0;
+        edit.Click += (_, e) => editHandler?.Invoke(this, e);
+        header.Controls.Add(headerLabel);
+        header.Controls.Add(edit);
+
+        group.Controls.Add(layout);
+        group.Controls.Add(header);
+        if (nextLabel is not null)
+        {
+            Button next = new()
+            {
+                Dock = DockStyle.Bottom,
+                Height = nextHeight,
+                Text = nextLabel,
+                Font = BoldFont,
+                UseMnemonic = false,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = UiPalette.Accent,
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand
+            };
+            next.FlatAppearance.BorderSize = 0;
+            next.Click += (_, e) => editHandler?.Invoke(this, e);
+            group.Controls.Add(next);
+            group.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 4, BackColor = UiPalette.Accent });
+        }
+        _stack.Controls.Add(group);
+    }
+
+    private Label Cell(string text, bool label)
+    {
+        Label cell = CellCore(text, label);
+        if (!label) _cellTips.SetToolTip(cell, text); // full value when it is ellipsised
+        return cell;
+    }
+
+    private readonly ToolTip _cellTips = new();
+
+    private static Label CellCore(string text, bool label) => new()
+    {
+        Dock = label ? DockStyle.None : DockStyle.Fill,
+        Anchor = label ? AnchorStyles.Left : AnchorStyles.Left | AnchorStyles.Right,
+        AutoSize = label,
+        Margin = label ? new Padding(0, 0, 10, 0) : new Padding(3, 0, 0, 0),
+        AutoEllipsis = !label,
+        Text = text,
+        TextAlign = label ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight,
+        ForeColor = label ? UiPalette.MutedText : UiPalette.Text,
+        Font = label ? BodyFont : BoldFont
+    };
+
+    private NumericUpDown NumberCell(InlineNumberSpec spec)
+    {
+        decimal value = Math.Clamp((decimal)spec.Value, spec.Minimum, spec.Maximum);
+        NumericUpDown number = new()
+        {
+            Dock = DockStyle.Fill,
+            Minimum = spec.Minimum,
+            Maximum = spec.Maximum,
+            DecimalPlaces = spec.DecimalPlaces,
+            Increment = spec.Increment,
+            Value = value,
+            TextAlign = HorizontalAlignment.Right,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = BoldFont,
+            ForeColor = UiPalette.Text,
+            BackColor = Color.White,
+            Margin = new Padding(0, 1, 0, 1)
+        };
+        number.ValueChanged += (_, _) =>
+        {
+            if (!_updating) ValueChanged?.Invoke(this, new DesignBasisValueChangedEventArgs(spec.Key, (double)number.Value));
+        };
+        return number;
+    }
+
+    private static GeometryResult? TryGeometry(DesignInput input)
+    {
+        try { return GeometryCalculator.Compute(input); }
+        catch { return null; }
+    }
+
+    private static string Blank(string value) => string.IsNullOrWhiteSpace(value) ? "-" : value;
+
+    private static string ValueOrDash(double value, string format) =>
+        value > 0 && !double.IsNaN(value) && !double.IsInfinity(value) ? value.ToString(format) : "-";
+
+    private static string DoedClass(DesignInput input)
+    {
+        int rockClass = BlastabilityMapper.ResolveRockClass(input);
+        return rockClass > 0 ? BlastabilityMapper.DescribeRockClass(rockClass) : "Q/RMR pending";
+    }
+
+    private static double ResolveRockConstant(DesignInput input)
+    {
+        if (input.RMR > 0) return Math.Clamp(0.00573 * input.RMR + 0.057, 0.2, 1.0);
+        if (input.QValue > 0) return Math.Clamp(0.00573 * (9.0 * Math.Log(input.QValue) + 44.0) + 0.057, 0.2, 1.0);
+        return input.SprClass switch
+        {
+            SprBlastability.Good => 0.30,
+            SprBlastability.Poor => 0.50,
+            _ => 0.40
+        };
+    }
+
+    private sealed record InlineNumberSpec(string Key, double Value, decimal Minimum, decimal Maximum,
+        int DecimalPlaces, decimal Increment);
+}

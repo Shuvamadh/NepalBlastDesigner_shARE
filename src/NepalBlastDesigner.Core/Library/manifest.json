@@ -1,0 +1,36 @@
+{
+  "libraryVersion": "2026.12.2",
+  "date": "2026-12-08",
+  "files": [
+    {
+      "name": "detonator_series.csv",
+      "rows": 33,
+      "sha256": "260387a56309be89632db7029e82ff0ae722fe47b04b26c0c514d8b9f6696074"
+    },
+    {
+      "name": "drill_rigs.csv",
+      "rows": 11,
+      "sha256": "dd20c34d0d59772348d3b6b9046534223aa3beaa4f6401a17cf092d3b0883bf5"
+    },
+    {
+      "name": "explosive_presets.csv",
+      "rows": 4,
+      "sha256": "1176c737d15aa67a202d14a64675ebdc46e27beab4b11d6425c19817c7cef730"
+    },
+    {
+      "name": "explosive_products.csv",
+      "rows": 14,
+      "sha256": "f197f86dced8f58b135a196fc431086fd1a4aef8deb1329ce760eb0d56b5f754"
+    },
+    {
+      "name": "nepal_rock_units.csv",
+      "rows": 4,
+      "sha256": "a625f0287234f8fced610c70d5b8116f867c6dda60c0f5aa556652e0f660ecc0"
+    },
+    {
+      "name": "rock_catalog.csv",
+      "rows": 13,
+      "sha256": "34fc0abb5f41e9c2628926a46d6e4239a24ef70b63d38a89999eb0af54d32e52"
+    }
+  ]
+}

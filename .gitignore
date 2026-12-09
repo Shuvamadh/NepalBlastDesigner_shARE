@@ -1,0 +1,57 @@
+# Build outputs
+bin/
+obj/
+*.user
+
+# Published executables (rebuildable; copy latest dist to SSD manually if needed)
+dist/
+
+# Local NuGet cache snapshot and temp harnesses
+.nuget/
+.codex_tmp/
+PatternAuditRuns/
+
+# Third-party material stays in the owner's reference library, not in git (OD-26, 2026-12-07):
+# another vendor's program and help file, and page images/PDFs of published references.
+TunnplanReference/
+reference_review/**/*.pdf
+reference_review/**/*.png
+
+# IDE
+.vs/
+*.suo
+
+# Local databases created at runtime
+*.nbddb
+
+# Generated smoke/sample outputs (rebuildable, hundreds of PDFs)
+ReportSetSmoke*/
+SamplesSmoke*/
+NewSamples*/
+MetadataSmoke*/
+PatternDiag_*/
+SmokeReports_*/
+
+# Generated smoke screenshots, report exports, and transient matrix output
+artifacts/
+verification/results/current/
+
+.dotnet-home/
+.appdata/
+.nuget/
+.reference_index/
+
+# Owner LaTeX paper (kept local, not versioned)
+paper/
+
+# AutoCAD Civil 3D crash-reporter logs dropped when a DXF is opened from here (contain device IDs)
+ErrorReports/
+
+# macOS metadata written on non-HFS volumes (this SSD is shared with Windows)
+._*
+.DS_Store
+PRIVATE_*
+
+# Datasheet downloads belong in the owner reference folder, never in the repo
+reference_library/datasheets/downloads/
+reference_library/datasheets/**/*.pdf

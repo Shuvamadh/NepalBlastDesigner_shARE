@@ -1,0 +1,11 @@
+EVALUATION LICENCE FOR THE BETA VERSION
+
+1. This is a beta version. It is given to you, by name, to try it and to report what is wrong with it.
+2. You may install it on your own computers and use it for evaluation until the next version replaces it.
+3. Do not copy it to other people, publish it, sell it, or remove notices from it or from its outputs.
+4. The program is an aid for design decisions. It does not replace the judgement of a qualified blasting engineer, the product datasheets, the site blasting rules or the law.
+5. Do not drill, charge or fire a round from an output of this version until a qualified engineer has checked every value by an independent method and has approved it.
+6. The explosive products in the library are templates with typical values. Enter the values of the product you really use, from its datasheet.
+7. The program works offline. It sends nothing from your computer. Your projects stay in the folders where you save them.
+8. The program is given as it is, without warranty. The developer is not liable for loss or damage that comes from its use, as far as the law allows this.
+9. If you do not agree, close the program and delete it.

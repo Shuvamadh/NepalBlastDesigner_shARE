@@ -1,0 +1,27 @@
+# Line endings (INF-13, 2026-10-31). This checkout lives on an SSD used from both Windows and
+# macOS. Git stores text as LF and checks it out in the platform's native form; without this
+# file a macOS git reports every CRLF file as modified, and `git add -A` would commit them all.
+* text=auto
+
+# Windows tooling keeps CRLF on every platform.
+*.ps1 text eol=crlf
+*.sln text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# POSIX scripts keep LF on every platform.
+*.sh text eol=lf
+
+# Binary assets (never normalized).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.exe binary
+*.chm binary
+*.dwg binary
+*.xlsx binary
+*.sqlite binary
+*.nbddb binary

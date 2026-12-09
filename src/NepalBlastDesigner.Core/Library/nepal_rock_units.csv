@@ -1,0 +1,5 @@
+Id,GeologicalUnit,RockType,WeatheringGrade,UCS_MPa,RMR,QValue,RQD_pct,JointSpacing_m,Groundwater,IsFoliated,SqueezingRisk,SourceReference,Notes
+1,Greater Himalayan Crystalline - gneiss/schist/quartzite,Gneiss,SlightlyWeathered,80,55,4,65,0.7,Damp,TRUE,FALSE,Template from Nepal Himalayan hydropower tunnel references,High anisotropy and foliation can affect perimeter control and overbreak.
+2,Lesser Himalayan - phyllite/slate/limestone,Phyllite,ModeratelyWeathered,35,35,1.5,45,0.35,Wet,TRUE,TRUE,Template from Nepal Himalayan hydropower tunnel references,"Lower strength, sheared zones, groundwater sensitivity, and squeezing risk."
+3,Tethyan sedimentary - limestone/dolomite,Limestone,SlightlyWeathered,70,60,6,70,0.8,Damp,FALSE,FALSE,Template from Nepal Himalayan hydropower tunnel references,Blocky to bedded rock; check karst and water inflow risk where applicable.
+4,Sub-Himalayan - sandstone/mudstone,Slate,HighlyWeathered,20,25,0.8,35,0.25,Wet,TRUE,TRUE,Template from Nepal Himalayan hydropower tunnel references,Weak rock with squeezing and overbreak sensitivity.

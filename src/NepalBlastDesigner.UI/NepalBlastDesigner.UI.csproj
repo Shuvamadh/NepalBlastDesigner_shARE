@@ -1,0 +1,54 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Per-monitor v2 DPI awareness: without this the app renders SystemAware (default),
+         which GDI-stretches the whole UI on a scaled monitor instead of laying controls out at
+         their real per-monitor DPI - the cause of clipped ribbon-tab text, clipped bottom-panel
+         buttons, and other pixel-constant layout defects seen at 125% scaling. -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyTitle>RoundCAD</AssemblyTitle>
+    <Description>Tunnel drill-and-blast design</Description>
+    <ApplicationIcon>RoundCAD.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- INF-28: the smoke harness (every smoke and screenshot switch, BetaSmokes*.cs and the *Smoke.cs files) is
+       compiled in by default (Debug, the release gate, CI) and compiled out of the beta package:
+       dotnet publish ... -p:IncludeSmokes=false (scripts/publish_beta.ps1). -->
+  <PropertyGroup>
+    <IncludeSmokes Condition="'$(IncludeSmokes)' == ''">true</IncludeSmokes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(IncludeSmokes)' == 'true'">
+    <DefineConstants>$(DefineConstants);SMOKES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IncludeSmokes)' != 'true'">
+    <Compile Remove="BetaSmokes*.cs;DrawingSheetSmoke.cs;Drill3DSmoke.cs;CanvasModernSmoke.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="RoundCAD.ico" LogicalName="RoundCAD.ico" />
+    <EmbeddedResource Include="BetaLicence.txt" LogicalName="BetaLicence.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- DOC-9: the quick start guide and the known-issues list ship next to the exe (opened from Help and About, offline). -->
+    <Content Include="..\..\docs\user\QUICK_START.md" Link="QUICK_START.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\user\RELEASE_NOTES_0.9.0-beta.1.md" Link="RELEASE_NOTES.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\user\KNOWN_ISSUES.md" Link="KNOWN_ISSUES.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\WARNING_CODES.md" Link="WARNING_CODES.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NepalBlastDesigner.Core\NepalBlastDesigner.Core.csproj" />
+    <ProjectReference Include="..\NepalBlastDesigner.Engine\NepalBlastDesigner.Engine.csproj" />
+    <ProjectReference Include="..\NepalBlastDesigner.Export\NepalBlastDesigner.Export.csproj" />
+    <ProjectReference Include="..\NepalBlastDesigner.Data\NepalBlastDesigner.Data.csproj" />
+    <ProjectReference Include="..\NepalBlastDesigner.Intelligence\NepalBlastDesigner.Intelligence.csproj" />
+  </ItemGroup>
+
+</Project>

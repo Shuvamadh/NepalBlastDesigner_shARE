@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+    <EnableWorkloadResolver>false</EnableWorkloadResolver>
+    <DisableWorkloadResolver>true</DisableWorkloadResolver>
+    <DotNetCliToolReferenceRestore>false</DotNetCliToolReferenceRestore>
+  </PropertyGroup>
+  <!-- INF-26: one version for every assembly. Scheme (OD-25): 0.9.0-beta.N, then 1.0.0.
+       The SDK adds the git commit; BuildId is the vNNN of the dist folder, set by scripts/release.ps1. -->
+  <PropertyGroup>
+    <Version>0.9.0-beta.1</Version>
+    <Product>RoundCAD</Product>
+    <Company>RoundCAD</Company>
+    <Copyright>Copyright © 2026 the RoundCAD developer. All rights reserved.</Copyright>
+    <NeutralLanguage>en</NeutralLanguage>
+    <BuildId Condition="'$(BuildId)' == ''">dev</BuildId>
+  </PropertyGroup>
+</Project>

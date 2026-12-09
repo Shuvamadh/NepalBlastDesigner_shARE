@@ -1,0 +1,19 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- DAT-5: the shipped library is data. Resource names are NepalBlastDesigner.Library.<file>. -->
+    <EmbeddedResource Include="Library\*.csv;Library\manifest.json" LogicalName="NepalBlastDesigner.Library.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildId" Value="$(BuildId)" />
+  </ItemGroup>
+
+</Project>
