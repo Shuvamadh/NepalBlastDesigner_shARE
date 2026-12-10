@@ -16,7 +16,7 @@ If you find a problem that is not listed, use **Report a problem** (Output tab, 
 2. **Hand-checked golden cases do not match the books in every number.**
    The three published example rounds are kept as tests (VAL-1, VAL-2, VAL-3). Results of the last run:
    - **VAL-1** (NTNU 2A-05 section 6.1): the cut has 9 holes, as the book. Total 64 holes against 62, and 214 kg against 206 kg. The number of lifters is 10 against 8.
-   - **VAL-2** (NTNU 2A-05 section 6.2, ANFO): the cut has 8 holes and the total hole count passes. The total charge is 439 kg against 530 kg, and the specific charge is 1.64 against 1.87 kg/m3. The book's zone areas add up to more than the face, so its counts are denser than the method alone gives.
+   - **VAL-2** (NTNU 2A-05 section 6.2, ANFO): the cut has 8 holes and the total hole count passes. The total charge is 439 kg against 530 kg, and the specific charge is 1.56 against 1.87 kg/m3. The book's zone areas add up to more than the face, so its counts are denser than the method alone gives.
    - **VAL-3a** (Zare and Bruland): the hole count and the drilling length pass. The specific charge is 1.34 against 1.7 kg/m3.
    These four expected-failure tests are on purpose. They are residuals that are reported honestly. They are not hidden by changed constants.
 
