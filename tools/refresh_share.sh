@@ -62,9 +62,9 @@ done
 # Remove names of real field projects and people from the public copy.
 git ls-files -co --exclude-standard -- . ':!tools' | while read -r f; do
   grep -Iq . "$f" 2>/dev/null || continue
-  sed -i -E 's/UT1-style/field-style/g; s/Seti-HRT/trial-workbook/g; s/\bSeti workbook/trial workbook/g; s/\bSeti\b/field/g' "$f"
+  sed -i -E 's/ \(CLAUDE\.md, core rules\)/ (engineering standards)/g; s/,? *agent `\.claude\/agents\/[^`]*`//g; s/CLAUDE\.md/AGENTS.md/g; s/UT1-style/field-style/g; s/Seti-HRT/trial-workbook/g; s/\bSeti workbook/trial workbook/g; s/\bSeti\b/field/g' "$f"
 done
-PRIVATE_NAMES='UT1|Doosan|Malun|Dona|CEC|Seti|Tanahu|Tamakoshi|Jagadulla|Solu|Shuvam|AAYU'
+PRIVATE_NAMES='Claude|Anthropic|UT1|Doosan|Malun|Dona|CEC|Seti|Tanahu|Tamakoshi|Jagadulla|Solu|Shuvam|AAYU'
 if grep -rIn -w -i -E "$PRIVATE_NAMES" --exclude-dir=.git --exclude-dir=.github --exclude-dir=tools . ; then
   echo "error: private names found above; fix the replacements before sharing." >&2
   exit 1
