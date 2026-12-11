@@ -1,4 +1,4 @@
-# Builds the Windows app (RoundCAD) from this snapshot and publishes it as a
+# Builds the Windows app (TUNDRA) from this snapshot and publishes it as a
 # GitHub pre-release with a ready-to-run zip. Runs on every push to main
 # (each refresh from master) and can be started by hand from the Actions tab.
 name: Build Windows beta
@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           $sha = (git rev-parse --short HEAD)
-          $folder = "RoundCAD-beta-$env:GITHUB_RUN_NUMBER-win-x64"
+          $folder = "TUNDRA-beta-$env:GITHUB_RUN_NUMBER-win-x64"
           dotnet publish src/NepalBlastDesigner.UI -c Release -r win-x64 --self-contained true `
             -p:IncludeSmokes=false -p:DebugType=none -p:DebugSymbols=false `
             -p:BuildId="share-$env:GITHUB_RUN_NUMBER" `
@@ -41,7 +41,7 @@ jobs:
           Compress-Archive -Path "out/$folder" -DestinationPath "$folder.zip"
           "ZIP=$folder.zip" | Out-File -Append $env:GITHUB_ENV
           "TAG=beta-$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
-          "TITLE=RoundCAD beta $env:GITHUB_RUN_NUMBER ($sha)" | Out-File -Append $env:GITHUB_ENV
+          "TITLE=TUNDRA beta $env:GITHUB_RUN_NUMBER ($sha)" | Out-File -Append $env:GITHUB_ENV
 
       - name: Create pre-release
         shell: pwsh

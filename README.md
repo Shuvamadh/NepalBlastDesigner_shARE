@@ -1,6 +1,6 @@
 > **Shared snapshot.** This repository holds only the main source code of NepalBlastDesigner, taken from `master` at commit `379ced3`. Work branches, history, internal notes, private field data and reference PDFs are not included, so a few links and scripts mentioned below are absent here.
 >
-> **Just want to run it?** Go to [Releases](../../releases), download the newest `RoundCAD-beta-...-win-x64.zip`, extract it and run `NepalBlastDesigner.UI.exe` (Windows 10/11, 64-bit, no install). If SmartScreen warns, click More info > Run anyway.
+> **Just want to run it?** Go to [Releases](../../releases), download the newest `TUNDRA-beta-...-win-x64.zip`, extract it and run `NepalBlastDesigner.UI.exe` (Windows 10/11, 64-bit, no install). If SmartScreen warns, click More info > Run anyway.
 
 # NepalBlastDesigner
 

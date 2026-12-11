@@ -72,7 +72,7 @@ fi
 
 # Short note at the top of the README for readers of the share copy.
 {
-  printf '> **Shared snapshot.** This repository holds only the main source code of NepalBlastDesigner, taken from `%s` at commit `%s`. Work branches, history, internal notes, private field data and reference PDFs are not included, so a few links and scripts mentioned below are absent here.\n>\n> **Just want to run it?** Go to [Releases](../../releases), download the newest `RoundCAD-beta-...-win-x64.zip`, extract it and run `NepalBlastDesigner.UI.exe` (Windows 10/11, 64-bit, no install). If SmartScreen warns, click More info > Run anyway.\n\n' "$SOURCE_BRANCH" "$SHA"
+  printf '> **Shared snapshot.** This repository holds only the main source code of NepalBlastDesigner, taken from `%s` at commit `%s`. Work branches, history, internal notes, private field data and reference PDFs are not included, so a few links and scripts mentioned below are absent here.\n>\n> **Just want to run it?** Go to [Releases](../../releases), download the newest `TUNDRA-beta-...-win-x64.zip`, extract it and run `NepalBlastDesigner.UI.exe` (Windows 10/11, 64-bit, no install). If SmartScreen warns, click More info > Run anyway.\n\n' "$SOURCE_BRANCH" "$SHA"
   sed "1s/^\xEF\xBB\xBF//" README.md
 } > README.md.tmp && mv README.md.tmp README.md
 
