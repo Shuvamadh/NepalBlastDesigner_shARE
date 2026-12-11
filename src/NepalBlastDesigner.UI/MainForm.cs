@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Data;
@@ -43,6 +43,17 @@ public sealed partial class MainForm : Form
     private readonly ToolStripButton _ribbonPanelToggle = new("Ribbon");
     private readonly ToolStripButton _tablesPanelToggle = new("Tables");
     private readonly ToolStripButton _basisPanelToggle = new("Design Basis");
+    // UI-60: model tree (left dock), status-bar readouts and the zone filter of the Drillhole Schedule.
+    private readonly ToolStripButton _modelTreeToggle = new("Model Tree");
+    private readonly ModelTreePanel _modelTreePanel = new();
+    private SplitContainer? _treeSplit;
+    private HoleGroupType? _zoneFilter;
+    private readonly ToolStripStatusLabel _cursorStatus = new("X -   Y -") { AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly ToolStripStatusLabel _selectionStatus = new("Selection: none");
+    private readonly ToolStripStatusLabel _checksStatus = new("Checks: -") { IsLink = false, ToolTipText = "Open the Warnings table" };
+    private readonly ToolStripStatusLabel _methodStatus = new("");
+    private readonly ToolStripStatusLabel _stateStatus = new("Draft");
+    private readonly List<(ToolStripItem Item, ToolStripSeparator? Separator)> _statusSegments = [];
     private readonly ListBox _fieldResultList = new();
     private readonly ComboBox _explosiveLibrary = new();
     private readonly ListBox _nepalRockList = new();
@@ -158,20 +169,19 @@ public sealed partial class MainForm : Form
         };
         Text = Branding.ProductName;
         Icon = AboutDialog.AppIcon;
-        Width = 1500;
-        Height = 900;
         StartPosition = FormStartPosition.CenterScreen;
-        // A fixed 1500x900 request can exceed the working area on a small/scaled display (e.g.
-        // 1536x864 at 125% DPI), which used to let the window hang off the bottom of the screen
-        // past the taskbar. Clamp to the working area and start maximized whenever the clamped
-        // size is close to the full working area, so nothing ever renders under the taskbar.
+        // UI-60: 1440x900 logical (device pixels at the monitor's scale; a raw 1500x900 opened at about 1000x600
+        // logical on a 150 % screen and clipped the panels). Clamp to the working area and start maximized whenever
+        // the window would fill most of it (small or scaled screens), so nothing renders under the taskbar.
         Rectangle workingArea = Screen.FromPoint(MousePosition).WorkingArea;
-        Width = Math.Min(Width, workingArea.Width);
-        Height = Math.Min(Height, workingArea.Height);
-        if (Width >= workingArea.Width - 8 || Height >= workingArea.Height - 8)
+        Size wanted = LogicalToDeviceUnits(new Size(1440, 900));
+        Width = Math.Min(wanted.Width, workingArea.Width);
+        Height = Math.Min(wanted.Height, workingArea.Height);
+        if (Width >= workingArea.Width * 9 / 10 || Height >= workingArea.Height * 9 / 10)
         {
             WindowState = FormWindowState.Maximized;
         }
+        MinimumSize = LogicalToDeviceUnits(new Size(760, 480)); // below this the ribbon and step bar cannot fit at all
         KeyPreview = true; // lets ProcessCmdKey catch Esc before controls eat it
         _canvas.SheetFurnitureEnabled = false;
         _canvas.SectionViewChanged += (_, _) => OnSectionViewChanged();
@@ -227,6 +237,10 @@ public sealed partial class MainForm : Form
             Margin = Padding.Empty,
             Padding = Padding.Empty
         };
+        // Without a column style the single column is AutoSize and grows to its widest child's preferred width (the
+        // status strip with all readouts, about 1150 logical px). A smaller window then clipped Design Basis, the last
+        // step and the status bar on the right instead of reflowing. Percent keeps the column at the window width.
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, RibbonShellControl.PreferredRibbonHeight));
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
@@ -350,29 +364,71 @@ public sealed partial class MainForm : Form
             Panel2MinSize = 120,
             SplitterWidth = 5
         };
-        shell.Controls.Add(main, 0, 4);
+        // UI-60: model tree docked left of the drawing, resizable by the splitter.
+        SplitContainer treeSplit = new()
+        {
+            Dock = DockStyle.Fill,
+            FixedPanel = FixedPanel.Panel1,
+            SplitterWidth = 5
+        };
+        treeSplit.Panel1.Controls.Add(_modelTreePanel);
+        treeSplit.Panel2.Controls.Add(main);
+        treeSplit.HandleCreated += (_, _) =>
+        {
+            if (treeSplit.Width > LogicalToDeviceUnits(900))
+            {
+                treeSplit.Panel1MinSize = LogicalToDeviceUnits(150);
+                treeSplit.SplitterDistance = LogicalToDeviceUnits(250);
+            }
+        };
+        shell.Controls.Add(treeSplit, 0, 4);
+        _treeSplit = treeSplit;
+        WireModelTree();
+        // UI-60: step bar between the toolbar and the work area (row 3 was reserved but empty).
+        _phaseStrip.SelectedPhaseChanged += (_, phase) =>
+        {
+            if (_activePhase != phase) SelectPhase(phase);
+        };
+        shell.RowStyles[3].Height = _phaseStrip.PreferredStripHeight;
+        shell.Controls.Add(_phaseStrip, 0, 3);
         _mainSplit = main;
         main.Panel1.Controls.Add(BuildCenterPanel());
         main.Panel2.Controls.Add(_designBasis);
-        main.HandleCreated += (_, _) =>
+        // Design Basis width in device pixels (raw 315/345 were 96-dpi values: too narrow at 150 %). Apply the default
+        // once the split has its real width, and keep the panel at its minimum whenever the split is resized.
+        bool basisWidthApplied = false;
+        void FitDesignBasis()
         {
-            if (main.Width > 620)
+            if (main.Panel2Collapsed) return;
+            int basisMin = LogicalToDeviceUnits(315);
+            int basisWidth = LogicalToDeviceUnits(345);
+            if (main.Width <= basisWidth + LogicalToDeviceUnits(300)) return;
+            if (main.Panel2MinSize != basisMin) main.Panel2MinSize = basisMin;
+            int current = main.Width - main.SplitterDistance - main.SplitterWidth;
+            if (!basisWidthApplied || current < basisMin)
             {
-                main.Panel2MinSize = 315;
-                main.SplitterDistance = Math.Max(300, main.Width - 345);
+                main.SplitterDistance = main.Width - (basisWidthApplied ? basisMin : basisWidth) - main.SplitterWidth;
+                basisWidthApplied = true;
             }
-        };
+        }
+        main.HandleCreated += (_, _) => FitDesignBasis();
+        main.SizeChanged += (_, _) => FitDesignBasis();
+        Shown += (_, _) => { basisWidthApplied = false; FitDesignBasis(); };
 
-        StatusStrip status = new();
+        StatusStrip status = new() { Renderer = new TechnicalStatusRenderer(), BackColor = TechnicalChrome.StatusBar, ForeColor = Color.White };
         _statusText.Spring = true;
         _statusText.TextAlign = ContentAlignment.MiddleLeft;
         status.Items.Add(_statusText);
+        BuildStatusSegments(status);
         // UI-31: the three panels around the drawing can be switched off to give it the window.
         status.ShowItemToolTips = true;
         ConfigurePanelToggle(_ribbonPanelToggle, "Show or hide the ribbon (Ctrl+F1)", SetRibbonVisible);
         ConfigurePanelToggle(_tablesPanelToggle, "Show or hide the tables below the drawing (Ctrl+F2)", visible => SetTablesVisible(visible));
         ConfigurePanelToggle(_basisPanelToggle, "Show or hide the Design Basis panel (Ctrl+F3)", SetDesignBasisVisible);
-        status.Items.AddRange([_ribbonPanelToggle, _tablesPanelToggle, _basisPanelToggle]);
+        ConfigurePanelToggle(_modelTreeToggle, "Show or hide the Model Tree (Ctrl+F4)", visible => SetModelTreeVisible(visible));
+        status.Items.AddRange([_modelTreeToggle, _ribbonPanelToggle, _tablesPanelToggle, _basisPanelToggle]);
+        foreach (ToolStripItem item in status.Items) item.ForeColor = Color.White;
+        status.SizeChanged += (_, _) => FitStatusSegments(status);
         status.Dock = DockStyle.Fill;
         // Row height follows the status font instead of a fixed 22px (clipped text at >100% scaling).
         shell.RowStyles[5].Height = Math.Max(22, status.GetPreferredSize(Size.Empty).Height);
@@ -381,6 +437,99 @@ public sealed partial class MainForm : Form
         if (UserPreferences.RibbonCollapsed) SetRibbonVisible(false);
         if (!UserPreferences.DesignBasisVisible) SetDesignBasisVisible(false);
         if (UserPreferences.TablesVisible == false) SetTablesVisible(false);
+        if (UserPreferences.ModelTreeVisible == false) SetModelTreeVisible(false);
+    }
+
+    private void BuildStatusSegments(StatusStrip status)
+    {
+        _cursorStatus.Width = TextRenderer.MeasureText("X -000.000   Y -000.000 m", status.Font).Width + 8;
+        _cursorStatus.ToolTipText = "Cursor position on the drawing (m)";
+        _checksStatus.Click += (_, _) => SelectBottomTab("Warnings");
+        _checksStatus.Margin = new Padding(0, 3, 0, 2);
+        _checksStatus.ForeColor = Color.White;
+        // Dropped first when the window is narrow: method, selection, cursor, checks, state.
+        ToolStripItem[] order = [_cursorStatus, _selectionStatus, _checksStatus, _methodStatus, _stateStatus];
+        foreach (ToolStripItem item in order)
+        {
+            ToolStripSeparator separator = new() { AutoSize = true };
+            status.Items.Add(separator);
+            status.Items.Add(item);
+            item.ForeColor = Color.White;
+            _statusSegments.Add((item, separator));
+        }
+        _methodStatus.ToolTipText = "Design method and rock class";
+    }
+
+    /// <summary>Hides the readout segments, least important first, until the toggles and a message stub still fit.</summary>
+    private void FitStatusSegments(StatusStrip status)
+    {
+        int needed = status.Items.OfType<ToolStripButton>().Sum(b => b.GetPreferredSize(Size.Empty).Width + b.Margin.Horizontal)
+            + LogicalToDeviceUnits(160);
+        foreach ((ToolStripItem item, ToolStripSeparator? sep) in _statusSegments)
+        {
+            item.Visible = true;
+            if (sep is not null) sep.Visible = true;
+        }
+        int[] dropOrder = [3, 1, 0, 2, 4];
+        int total = _statusSegments.Sum(g => g.Item.GetPreferredSize(Size.Empty).Width + g.Item.Margin.Horizontal + 8);
+        foreach (int index in dropOrder)
+        {
+            if (needed + total <= status.ClientSize.Width) break;
+            (ToolStripItem item, ToolStripSeparator? sep) = _statusSegments[index];
+            total -= item.GetPreferredSize(Size.Empty).Width + item.Margin.Horizontal + 8;
+            item.Visible = false;
+            if (sep is not null) sep.Visible = false;
+        }
+    }
+
+    private void SetModelTreeVisible(bool visible, bool remember = true)
+    {
+        if (_treeSplit is not null) _treeSplit.Panel1Collapsed = !visible;
+        _modelTreeToggle.Checked = visible;
+        if (remember) UserPreferences.ModelTreeVisible = visible;
+    }
+
+    /// <summary>UI-60: double-click on an input node opens its dialog; a zone node filters the Drillhole Schedule.</summary>
+    private void WireModelTree()
+    {
+        _modelTreePanel.NodeActivated += (_, key) =>
+        {
+            switch (key)
+            {
+                case "round": OpenProjectSettings(); break;
+                case "section": OpenTunnelSectionWizard(); break;
+                case "rock": OpenRockMassQuality(); break;
+                case "drilling": OpenDrillingEquipmentDialog(); break;
+                case "explosive": OpenExplosiveProductDialog(); break;
+                case "timing": OpenDetonatorDelayDialog(); break;
+                case "holes": SelectBottomTab("Drillhole Schedule"); break;
+                case "sheets": SelectPhase(DesignPhase.RoundSheet); break;
+            }
+        };
+        _modelTreePanel.ZoneSelected += (_, zone) =>
+        {
+            _zoneFilter = zone;
+            ApplyZoneFilter();
+            if (zone is not null) SelectBottomTab("Drillhole Schedule");
+        };
+    }
+
+    /// <summary>Shows only the holes of the zone chosen in the model tree (null = all). Rows are hidden, not removed.</summary>
+    private void ApplyZoneFilter()
+    {
+        if (_zoneFilter is { } zone && (_design is null || !_design.Pattern.Holes.Any(h => h.Group == zone))) _zoneFilter = null;
+        if (_schedule.Rows.Count == 0) return;
+        _schedule.CurrentCell = null; // a row that holds the current cell cannot be hidden
+        int shown = 0;
+        foreach (DataGridViewRow row in _schedule.Rows)
+        {
+            bool show = _zoneFilter is null || (row.Tag is BlastHole h && h.Group == _zoneFilter);
+            if (row.Visible != show) row.Visible = show;
+            if (show) shown++;
+        }
+        _statusText.Text = _zoneFilter is { } z
+            ? $"Drillhole Schedule filtered to {ModelTreePanel.ZoneName(z)}: {shown} of {_schedule.Rows.Count} holes. Select another model-tree node to clear."
+            : "Drillhole Schedule: all holes shown.";
     }
 
     private static void ConfigurePanelToggle(ToolStripButton button, string toolTip, Action<bool> apply)
@@ -398,9 +547,22 @@ public sealed partial class MainForm : Form
         UserPreferences.RibbonCollapsed = !visible;
     }
 
+    private int _designBasisWidth;
+
     private void SetDesignBasisVisible(bool visible)
     {
-        if (_mainSplit is not null) _mainSplit.Panel2Collapsed = !visible;
+        if (_mainSplit is { } split && split.Panel2Collapsed == visible)
+        {
+            // Keep the width the user had (also one set by dragging the splitter) and put it back on show.
+            if (!visible) _designBasisWidth = split.Width - split.SplitterDistance - split.SplitterWidth;
+            split.Panel2Collapsed = !visible;
+            if (visible && _designBasisWidth > 0)
+            {
+                int distance = split.Width - _designBasisWidth - split.SplitterWidth;
+                if (distance >= split.Panel1MinSize && split.Width - distance - split.SplitterWidth >= split.Panel2MinSize)
+                    split.SplitterDistance = distance;
+            }
+        }
         _basisPanelToggle.Checked = visible;
         UserPreferences.DesignBasisVisible = visible;
     }
@@ -429,6 +591,10 @@ public sealed partial class MainForm : Form
             SetTablesVisible(false, remember: false);
             _statusText.Text = "Small window: tables hidden. Use Tables (Ctrl+F2) to show them.";
         }
+        // UI-60: a narrow window keeps the width for the drawing; the toggle brings the tree back. At 1366 logical
+        // px or more there is room for tree, drawing and Design Basis side by side.
+        if (UserPreferences.ModelTreeVisible is null && ClientSize.Width < LogicalToDeviceUnits(1366))
+            SetModelTreeVisible(false, remember: false);
         base.OnShown(e);
         ShowStartPageAtLaunch();
     }
@@ -786,6 +952,9 @@ public sealed partial class MainForm : Form
             case Keys.Control | Keys.F3:
                 SetDesignBasisVisible(!_basisPanelToggle.Checked);
                 return true;
+            case Keys.Control | Keys.F4:
+                SetModelTreeVisible(!_modelTreeToggle.Checked);
+                return true;
         }
 
         if (keyData == Keys.Escape)
@@ -1120,7 +1289,7 @@ public sealed partial class MainForm : Form
 
         MessageBox.Show(
             this,
-            $"Total explosive: {_design.TotalExplosiveKg:F2} kg\nSpecific charge: {_design.SpecificCharge:F2} kg/m3\nTotal drilling: {_design.TotalDrillingMetres:F1} m\nSpecific drilling: {_design.SpecificDrilling:F2} m/m3\nMax charge per delay: {_design.MaxChargePerDelayActual:F2} kg",
+            $"Total explosive: {_design.TotalExplosiveKg:F2} kg\nSpecific charge: {_design.SpecificCharge:F2} kg/m³\nTotal drilling: {_design.TotalDrillingMetres:F1} m\nSpecific drilling: {_design.SpecificDrilling:F2} m/m³\nMax charge per delay: {_design.MaxChargePerDelayActual:F2} kg",
             "Consumption",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -2142,7 +2311,7 @@ public sealed partial class MainForm : Form
             $"Drilling equipment: {_input.DrillingEquipment}{(DrillRigCatalog.Find(_input.DrillRigId) is DrillRigEntry rig ? $" ({rig.DisplayName})" : "")}\r\n" +
             $"Hole / empty hole diameter: {_input.HoleDiameter:F0} / {_input.EmptyHoleDiameter:F0} mm\r\n" +
             $"Explosive: {_input.ExplosiveSnapshot.Manufacturer} {_input.ExplosiveSnapshot.ProductName} [{ProductStatus.Label(_input.ExplosiveSnapshot.VerificationStatus)}]\r\n" +
-            $"Cartridge diameter / density: {_input.ExplosiveSnapshot.CartridgeDiameter:F0} mm / {_input.ExplosiveSnapshot.Density:F0} kg/m3\r\n" +
+            $"Cartridge diameter / density: {_input.ExplosiveSnapshot.CartridgeDiameter:F0} mm / {_input.ExplosiveSnapshot.Density:F0} kg/m³\r\n" +
             // UI-33: no stem here - the engine sets each hole's stem from the method rules, and the
             // stored StemLength is only the default for a hand-added hole.
             $"Charge multipliers cut/stoping/contour/lifter: {_input.CutChargeMultiplier:F2}/{_input.StopingChargeMultiplier:F2}/{_input.ContourChargeMultiplier:F2}/{_input.LifterChargeMultiplier:F2}\r\n" +
@@ -2154,7 +2323,7 @@ public sealed partial class MainForm : Form
     private void OpenExplosiveProductDialog()
     {
         _input = ReadInput();
-        using ExplosiveProductDialog dialog = new(_input.ExplosiveSnapshot, MergeExplosiveProducts([.. _explosiveProducts, ReadCurrentExplosiveProduct()]));
+        using ExplosiveProductDialog dialog = new(_input.ExplosiveSnapshot, MergeExplosiveProducts([.. _explosiveProducts, ReadCurrentExplosiveProduct()])) { HoleDiameterMm = _input.HoleDiameter };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
         ExplosiveProduct product = dialog.Result;
@@ -2204,7 +2373,7 @@ public sealed partial class MainForm : Form
     private void OpenChargingModelDialog()
     {
         _input = ReadInput();
-        using ChargingModelDialog dialog = new(_input, MergeExplosiveProducts([.. _explosiveProducts, ReadCurrentExplosiveProduct()]));
+        using ChargingModelDialog dialog = new(_input, MergeExplosiveProducts([.. _explosiveProducts, ReadCurrentExplosiveProduct()])) { Design = _design };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
         string before = InputFingerprint(_input);
@@ -2279,9 +2448,10 @@ public sealed partial class MainForm : Form
 
     private void UpdateCanvasCoordinateStatus(CanvasCoordinateEventArgs e)
     {
-        string measure = e.MeasuredLength is null ? "" : $" | Measure {e.MeasuredLength.Value:F3} m";
-        string sectionHint = _canvas.SectionViewEnabled ? " | Drag the H-H / V-V lines to move the section planes" : "";
-        _statusText.Text = $"Shape local X {e.LocalX:F3} m, Y {e.LocalY:F3} m | Insertion point = 0,0{measure}{sectionHint}";
+        // UI-60: the cursor has its own status-bar segment; the message label keeps messages (measure length only while measuring).
+        string sectionHint = _canvas.SectionViewEnabled ? "   | drag H-H / V-V to move the section planes" : "";
+        _cursorStatus.Text = $"X {e.LocalX:0.000}   Y {e.LocalY:0.000} m{sectionHint}";
+        if (e.MeasuredLength is not null) _statusText.Text = $"Measure {e.MeasuredLength.Value:F3} m";
     }
 
     private void LoadSelectedExplosive()
@@ -2369,7 +2539,7 @@ public sealed partial class MainForm : Form
         if (!ExportService.TryImportCsv(this, "Explosive library CSV (*.csv)|*.csv|All files (*.*)|*.*",
                 ExplosiveCsvExporter.ReadWithErrors, "Could not import explosive library.", "Import Explosives",
                 "The selected CSV did not contain explosive product rows.", out List<ExplosiveProduct> imported,
-                p => $"{p.Manufacturer} {p.ProductName} ({p.ExplosiveType}, {p.Density:0} kg/m3)")) return;
+                p => $"{p.Manufacturer} {p.ProductName} ({p.ExplosiveType}, {p.Density:0} kg/m³)")) return;
 
         List<ExplosiveProduct> merged = MergeExplosiveProducts([.. _explosiveProducts, .. imported]);
         _explosiveProducts.Clear();
@@ -2971,10 +3141,102 @@ public sealed partial class MainForm : Form
         else RefreshSectionPreview(zoomToFit: true);
     }
 
+    private static string RomanClass(int rockClass) => rockClass switch
+    {
+        1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", 6 => "VI", _ => ""
+    };
+
+    /// <summary>UI-60: status-bar readouts derived from the current input, design and selection.</summary>
+    private void UpdateStatusReadouts()
+    {
+        _selectionStatus.Text = _selectedHole is null ? "Selection: none" : "Selection: 1 hole";
+        _selectionStatus.ToolTipText = _selectedHole?.HoleId ?? "";
+
+        if (_design is null)
+        {
+            _checksStatus.Text = "Checks: -";
+        }
+        else
+        {
+            int errors = _design.Warnings.Count(w => w.Severity == WarningSeverity.Error);
+            int warnings = _design.Warnings.Count(w => w.Severity == WarningSeverity.Warning);
+            int info = _design.Warnings.Count(w => w.Severity == WarningSeverity.Info);
+            _checksStatus.Text = (errors > 0 ? $"✕ {errors}  " : "") + $"▲ {warnings}  i {info}";
+            _checksStatus.ToolTipText = $"{errors} errors, {warnings} warnings, {info} info. Click to open the Warnings table.";
+        }
+
+        string method = _design is not null
+            ? _design.MethodModel == MethodModel.SwedishLangefors ? "Swedish V-cut" : "NTNU parallel cut"
+            : _input.CutMethod == CutMethod.Wedge ? "Swedish V-cut" : "NTNU parallel cut";
+        int rockClass = BlastabilityMapper.ResolveRockClass(_input);
+        _methodStatus.Text = rockClass > 0 ? $"{method} · Class {RomanClass(rockClass)}" : method;
+
+        if (_design is null)
+        {
+            _stateStatus.Text = "Draft";
+        }
+        else _stateStatus.Text = _designStale ? "Stale" : $"Computed {_design.ComputedAt:HH:mm}";
+    }
+
+    /// <summary>UI-60: status and live text of each workflow step, from the inputs, the design and its warnings.</summary>
+    private void UpdatePhaseSteps()
+    {
+        DesignInput input = _input;
+        BlastDesign? design = _design;
+        Dictionary<DesignPhase, PhaseStepInfo> steps = [];
+
+        PhaseStepInfo WithWarnings(DesignPhase phase, PhaseStepStatus status, string meta)
+        {
+            DesignWarning? first = design?.Warnings
+                .Where(w => w.Severity >= WarningSeverity.Warning && w.FixPhase() is { } fix && (int)fix == (int)phase)
+                .OrderByDescending(w => w.Severity).ThenBy(w => w.Code).FirstOrDefault();
+            return first is null ? new PhaseStepInfo(status, meta) : new PhaseStepInfo(PhaseStepStatus.Warning, meta);
+        }
+
+        string area = "";
+        try { area = $"{GeometryCalculator.Compute(input).Area:0.#} m²"; } catch { }
+        steps[DesignPhase.Profile] = WithWarnings(DesignPhase.Profile,
+            input.SectionDefinitionConfirmed ? PhaseStepStatus.Done : PhaseStepStatus.Todo, input.SectionDefinitionConfirmed ? area : "");
+
+        bool rockDone = input.RockMassQualityConfirmed && BlastabilityMapper.HasRockInput(input);
+        int rockClass = BlastabilityMapper.ResolveRockClass(input);
+        steps[DesignPhase.Rock] = WithWarnings(DesignPhase.Rock,
+            rockDone ? PhaseStepStatus.Done : PhaseStepStatus.Todo, rockDone && rockClass > 0 ? $"Class {RomanClass(rockClass)}" : "");
+
+        bool computed = design is not null;
+        PhaseStepInfo Derived(DesignPhase phase, bool inputsDone, string meta)
+        {
+            if (computed && _designStale) return new PhaseStepInfo(PhaseStepStatus.Warning, "stale");
+            return WithWarnings(phase, computed && inputsDone ? PhaseStepStatus.Done : PhaseStepStatus.Todo, computed ? meta : "");
+        }
+
+        steps[DesignPhase.Pattern] = Derived(DesignPhase.Pattern, input.DrillingDetailsConfirmed, $"{design?.TotalHoles ?? 0} holes");
+        steps[DesignPhase.Charging] = Derived(DesignPhase.Charging, input.ExplosiveDetailsConfirmed, $"{design?.TotalExplosiveKg ?? 0:0.#} kg");
+
+        DesignWarning? timingWarning = design?.Warnings
+            .Where(w => w.Severity >= WarningSeverity.Warning && w.FixPhase() is { } fix && fix == WarningPhase.Timing)
+            .OrderByDescending(w => w.Severity).ThenBy(w => w.Code).FirstOrDefault();
+        int delaySteps = design?.Pattern.Holes.Where(h => !h.IsEmpty).Select(h => h.DelayNumber).Distinct().Count() ?? 0;
+        PhaseStepInfo timing = Derived(DesignPhase.Timing, input.FiringDetailsConfirmed, $"{delaySteps} delays");
+        steps[DesignPhase.Timing] = timingWarning is not null && timing.Status == PhaseStepStatus.Warning && timing.Meta != "stale"
+            ? new PhaseStepInfo(PhaseStepStatus.Warning, timingWarning.Code) : timing;
+
+        bool approved = design is not null && !_designStale && DesignApproval.IsApproved(design);
+        steps[DesignPhase.RoundSheet] = design is null
+            ? new PhaseStepInfo(PhaseStepStatus.Todo, "")
+            : WithWarnings(DesignPhase.RoundSheet, approved ? PhaseStepStatus.Done : PhaseStepStatus.Todo, approved ? "approved" : "not approved");
+        _phaseStrip.SetSteps(steps);
+    }
+
     private void RefreshDesignBasis()
     {
         _designBasis.MissingItems = CanComputeFromFields() ? [] : ComputeMissingItems().Where(m => !m.StartsWith("All required inputs", StringComparison.Ordinal)).ToList();
         _designBasis.LoadDesignBasis(_input, _design, _designStale);
+        if (_selectedHole is not null && (_design is null || !_design.Pattern.Holes.Contains(_selectedHole))) _selectedHole = null;
+        _designBasis.SetSelectedHole(_selectedHole, _design);
+        _modelTreePanel.LoadModel(_input, _design);
+        UpdatePhaseSteps();
+        UpdateStatusReadouts();
         UpdateStartCard();
         _phaseProperties.LoadPhase(_activePhase, _input, _design, _designStale);
     }
@@ -3047,6 +3309,8 @@ public sealed partial class MainForm : Form
             _schedule.Rows[rowIndex].Tag = h;
         }
         EngineeringGrid.ApplyColumnConventions(_schedule);
+        if (_zoneFilter is not null) ApplyZoneFilter();
+        if (_selectedHole is not null && _designBasis.IsHandleCreated) _designBasis.SetSelectedHole(_selectedHole, _design);
     }
 
     private void FillScheduleRow(DataGridViewRow row, BlastHole hole)
@@ -3267,9 +3531,11 @@ public sealed partial class MainForm : Form
         _editHoleButton.Enabled = true;
         _deleteHoleButton.Enabled = true;
         _canvas.SelectHole(hole.HoleId);
+        _designBasis.SetSelectedHole(hole, _design);
+        UpdateStatusReadouts();
         foreach (DataGridViewRow row in _schedule.Rows)
         {
-            if (ReferenceEquals(row.Tag, hole) && !row.Selected)
+            if (ReferenceEquals(row.Tag, hole) && row.Visible && !row.Selected)
             {
                 row.Selected = true;
                 if (row.Index >= 0) _schedule.FirstDisplayedScrollingRowIndex = Math.Max(0, row.Index);
@@ -3669,13 +3935,13 @@ public sealed partial class MainForm : Form
     private void FillSummary(BlastDesign d)
     {
         _summary.Items.Clear();
-        _summary.Items.Add($"Face area: {d.FaceArea:F2} m2");
-        _summary.Items.Add($"Excavation volume: {d.ExcavationVolume:F2} m3");
+        _summary.Items.Add($"Face area: {d.FaceArea:F2} m²");
+        _summary.Items.Add($"Excavation volume: {d.ExcavationVolume:F2} m³");
         _summary.Items.Add($"Total holes: {d.TotalHoles}");
         _summary.Items.Add($"Total explosive: {d.TotalExplosiveKg:F1} kg");
-        _summary.Items.Add($"Specific charge: {d.SpecificCharge:F2} kg/m3");
-        _summary.Items.Add($"Specific drilling: {d.SpecificDrilling:F2} m/m3");
-        _summary.Items.Add($"Specific hole: {d.SpecificHole:F3} hole/m3");
+        _summary.Items.Add($"Specific charge: {d.SpecificCharge:F2} kg/m³");
+        _summary.Items.Add($"Specific drilling: {d.SpecificDrilling:F2} m/m³");
+        _summary.Items.Add($"Specific hole: {d.SpecificHole:F3} hole/m³");
         _summary.Items.Add($"Charge concentration: {d.ChargeConcentration:F3} kg/m");
         _summary.Items.Add($"Max charge per delay: {d.MaxChargePerDelayActual:F2} kg");
         _summary.Items.Add($"Estimated PPV: {d.PpvEstimate:F2} mm/s at {d.Input.VibrationDistance:F1} m (limit {d.PpvLimit:F1})");
@@ -3709,11 +3975,11 @@ public sealed partial class MainForm : Form
     private void FillEstimate(BlastDesign d)
     {
         _estimate.Items.Clear();
-        _estimate.Items.Add($"Excavation volume: {d.ExcavationVolume:F2} m3");
+        _estimate.Items.Add($"Excavation volume: {d.ExcavationVolume:F2} m³");
         _estimate.Items.Add($"Total drilling: {d.TotalDrillingMetres:F1} m");
         _estimate.Items.Add($"Total explosive: {d.TotalExplosiveKg:F2} kg");
-        _estimate.Items.Add($"Specific drilling: {d.SpecificDrilling:F2} m/m3");
-        _estimate.Items.Add($"Specific charge: {d.SpecificCharge:F2} kg/m3");
+        _estimate.Items.Add($"Specific drilling: {d.SpecificDrilling:F2} m/m³");
+        _estimate.Items.Add($"Specific charge: {d.SpecificCharge:F2} kg/m³");
         _estimate.Items.Add($"Max charge per delay: {d.MaxChargePerDelayActual:F2} kg");
         _estimate.Items.Add($"Estimated PPV: {d.PpvEstimate:F2} mm/s at {d.Input.VibrationDistance:F1} m (K={d.Input.PpvSiteConstantK:F0}, alpha={d.Input.PpvAttenuationAlpha:F2})");
         _estimate.Items.Add(d.IsPpvWithinLimit ? "PPV check: within entered limit" : "PPV check: exceeds entered limit - review charge per delay");

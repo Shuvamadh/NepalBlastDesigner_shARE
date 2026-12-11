@@ -224,9 +224,55 @@ internal sealed class OutputPageControl : UserControl
         _trace.Rows.Clear();
         int number = 1;
         foreach (DesignTraceEntry entry in design.MethodTrace)
-            _trace.Rows.Add(number++, entry.Item, entry.Value.ToString("0.###"), entry.Unit, entry.Formula, entry.Source);
-        SetFillWeights(_trace, 5, 17, 8, 7, 32, 31);
+            _trace.Rows.Add(number++, entry.Item, TraceValueText(design, entry), DisplayUnit(entry.Unit), entry.Formula, entry.Source);
+        SetFillWeights(_trace, 5, 17, 9, 7, 31, 31);
+        // Formula and Source wrap to the row (rows grow with their text); the full text is also the cell tooltip.
+        _trace.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        foreach (string name in new[] { "Item", "Formula", "Source" }) _trace.Columns[name]!.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _trace.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
+        _trace.ShowCellToolTips = true;
+        if (!_traceWired)
+        {
+            _traceWired = true;
+            _trace.CellToolTipTextNeeded += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && e.ColumnIndex >= 1) e.ToolTipText = Convert.ToString(_trace.Rows[e.RowIndex].Cells[e.ColumnIndex].Value) ?? "";
+            };
+        }
     }
+
+    private bool _traceWired;
+
+    /// <summary>Trace entries that store an enum as its number are shown by name; everything else as the plain number.</summary>
+    private static string TraceValueText(BlastDesign design, DesignTraceEntry entry)
+    {
+        int n = (int)Math.Round(entry.Value);
+        bool whole = Math.Abs(entry.Value - n) < 1e-9;
+        if (whole)
+        {
+            switch (entry.Item)
+            {
+                case "Charge demand basis" or "SPR blastability class" when Enum.IsDefined(typeof(SprBlastability), n):
+                    return ((SprBlastability)n).ToString();
+                case "Drilling skill level (kbl)" when Enum.IsDefined(typeof(DrillingSkillLevel), n):
+                    return ((DrillingSkillLevel)n).ToString();
+                case "MethodModel":
+                    return design.MethodModel switch
+                    {
+                        MethodModel.NtnuModel => "NTNU parallel cut",
+                        MethodModel.SwedishLangefors => "Swedish V-cut / wedge",
+                        _ => design.MethodModel.ToString()
+                    };
+                case "Modern-round charge trend note":
+                    return "Note";
+            }
+        }
+        return entry.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Display only: superscript the area/volume exponents (cm2 -> cm²). The trace and exports keep the plain strings.</summary>
+    private static string DisplayUnit(string unit) =>
+        System.Text.RegularExpressions.Regex.Replace(unit, @"(?<![A-Za-z0-9])((?:k|c|m)?m)([23])(?![A-Za-z0-9])", m => m.Groups[1].Value + (m.Groups[2].Value == "2" ? "\u00B2" : "\u00B3"));
 
     private static void SetFillWeights(DataGridView grid, params float[] weights)
     {

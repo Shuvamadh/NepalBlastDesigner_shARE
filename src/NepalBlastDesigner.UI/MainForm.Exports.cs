@@ -7,40 +7,63 @@ namespace NepalBlastDesigner.UI;
 /// <summary>EXP-13: each export button writes what its caption says. Print sends the Round Sheet to a printer.</summary>
 public sealed partial class MainForm
 {
-    private void ExportOutputPagePdf()
+    private void ExportOutputPagePdf() => OpenExportDialog(ExportDeliverableId.RoundSheetPdf);
+
+    private void ExportDxf() => OpenExportDialog(ExportDeliverableId.Dxf);
+
+    private void ExportCsvSet() => OpenExportDialog(ExportDeliverableId.CsvSet);
+
+    private void ExportReport() => OpenExportDialog(ExportDeliverableId.ReportSet);
+
+    /// <summary>
+    /// EXP-14: one dialog for every export button. The deliverable of the button is ticked. The dialog runs the same
+    /// writers the old buttons ran (ExportDxfTo, ExportCsvSetTo, ExportReportSetTo, the Round Sheet PDF and the print job).
+    /// </summary>
+    private void OpenExportDialog(ExportDeliverableId preTick)
     {
-        if (!ReadyToExport("Export PDF")) return;
-        if (!ExportService.TryPickSavePath(this, "PDF engineering sheet (*.pdf)|*.pdf", ExportFileName("round_sheet", ".pdf"), out string path)) return;
-        RunCommand("Export PDF", () =>
+        RunCommand("Export", () =>
         {
-            _outputPage.SavePatternPdf(path);
-            _statusText.Text = $"Round Sheet PDF exported: {path}";
+            if (_design is null)
+            {
+                _statusText.Text = "Compute a design first.";
+                if (!UnattendedMode) MessageBox.Show(this, "Compute a design first.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!EnsureDesignCurrentForExport()) return;
+
+            ExportDeliverablesContext context = new()
+            {
+                Design = _design,
+                DesignStale = _designStale,
+                Settings = _projectSettings,
+                FileName = ExportFileName,
+                PreTick = preTick,
+                Print = PrintRoundSheetCore,
+                Writers = new()
+                {
+                    [ExportDeliverableId.RoundSheetPdf] = path => { ExportRoundSheetPdfTo(path); return [path]; },
+                    [ExportDeliverableId.Dxf] = path => { ExportDxfTo(path); return [path]; },
+                    [ExportDeliverableId.CsvSet] = ExportCsvSetTo,
+                    [ExportDeliverableId.ReportSet] = ExportReportSetTo,
+                }
+            };
+            using ExportDeliverablesDialog dialog = new(context);
+            dialog.ShowDialog(this);
+            if (dialog.WrittenFiles.Count > 0)
+                _statusText.Text = $"Exported {dialog.WrittenFiles.Count} file(s) to {Path.GetDirectoryName(dialog.WrittenFiles[0])}";
         });
     }
 
-    private void ExportDxf()
+    internal void ExportRoundSheetPdfTo(string path)
     {
-        if (!ReadyToExport("Export DXF")) return;
-        if (!ExportService.TryPickSavePath(this, "DXF drawing (*.dxf)|*.dxf", ExportFileName("blast_pattern", ".dxf"), out string path)) return;
-        RunCommand("Export DXF", () => ExportDxfTo(path));
+        _outputPage.SavePatternPdf(path);
+        _statusText.Text = $"Round Sheet PDF exported: {path}";
     }
 
     internal void ExportDxfTo(string path)
     {
         DxfExporter.Write(path, _design!, _canvas.GetConstructionEntities());
         _statusText.Text = $"DXF exported: {path}";
-    }
-
-    private void ExportCsvSet()
-    {
-        if (!ReadyToExport("Export CSV Set")) return;
-        if (!ExportService.TryPickSavePath(this, "CSV tables (*.csv)|*.csv", ExportFileName("blast_design", ".csv"), out string path)) return;
-        RunCommand("Export CSV Set", () =>
-        {
-            IReadOnlyList<string> files = ExportCsvSetTo(path);
-            if (!UnattendedMode)
-                MessageBox.Show(this, $"Exported {files.Count} CSV files:\n{string.Join("\n", files.Select(Path.GetFileName))}", "CSV Set", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        });
     }
 
     /// <summary>Writes the CSV tables of the report set, named after <paramref name="csvPath"/>. Returns the files.</summary>
@@ -60,20 +83,13 @@ public sealed partial class MainForm
         return files;
     }
 
-    private void ExportReport() => RunCommand("Export Report", ExportReportCore);
-
-    private void ExportReportCore()
+    /// <summary>Writes the full report set (HTML, PDF, DXF, CSV tables, decision-support JSON, manifest) named after <paramref name="htmlPath"/>.</summary>
+    internal IReadOnlyList<string> ExportReportSetTo(string htmlPath)
     {
-        if (_design is null) Compute();
-        if (_design is null) return;
-        if (!EnsureDesignCurrentForExport()) return;
-
-        if (!ExportService.TryPickSavePath(this, "HTML report (*.html)|*.html", ExportFileName("blast_report", ".html"), out string htmlPath)) return;
-
         string basePath = Path.Combine(Path.GetDirectoryName(htmlPath) ?? ".", Path.GetFileNameWithoutExtension(htmlPath));
         IReadOnlyList<string> files = ReportSetExporter.Write(
             basePath,
-            _design,
+            _design!,
             _fieldResults,
             MergeExplosiveProducts([.. _explosiveProducts, ReadCurrentExplosiveProduct()]),
             MergeNepalRockUnits([.. _nepalRockUnits, ReadCurrentNepalRockUnit()]),
@@ -81,7 +97,7 @@ public sealed partial class MainForm
             r => QualityForFieldResult(r).ToString(),
             _canvas.GetConstructionEntities());
         _statusText.Text = $"Exported report set: {Path.GetFileName(basePath)}.*";
-        MessageBox.Show($"Exported report set with {files.Count} files:\n{basePath}.*", "Report Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return files;
     }
 
     /// <summary>True when a current design is there to export. Says why when it is not.</summary>
@@ -105,14 +121,18 @@ public sealed partial class MainForm
     private void PrintRoundSheet()
     {
         if (!ReadyToExport("Print")) return;
-        RunCommand("Print", () =>
-        {
-            using PrintDocument document = BuildRoundSheetPrintDocument();
-            using PrintDialog dialog = new() { Document = document, UseEXDialog = true };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            document.Print();
-            _statusText.Text = $"Round Sheet sent to {document.PrinterSettings.PrinterName}.";
-        });
+        RunCommand("Print", () => PrintRoundSheetCore());
+    }
+
+    /// <summary>Shows the print dialog and prints the Round Sheet. Returns what happened, in words.</summary>
+    private string PrintRoundSheetCore()
+    {
+        using PrintDocument document = BuildRoundSheetPrintDocument();
+        using PrintDialog dialog = new() { Document = document, UseEXDialog = true };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return "Print cancelled";
+        document.Print();
+        _statusText.Text = $"Round Sheet sent to {document.PrinterSettings.PrinterName}.";
+        return $"\u2713  sent to {document.PrinterSettings.PrinterName}";
     }
 
     /// <summary>The Round Sheet on one landscape page (A3 when the printer has it), scaled to the printable area.</summary>

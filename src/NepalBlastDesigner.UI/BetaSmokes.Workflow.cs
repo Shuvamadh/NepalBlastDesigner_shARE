@@ -43,7 +43,7 @@ internal static partial class BetaSmokes
         Require(!ribbon.TabNames.Contains("Home"), "the Home tab is still there.");
         using (ContextMenuStrip file = form.BuildFileMenu())
         {
-            string[] captions = [.. file.Items.OfType<ToolStripMenuItem>().SelectMany(Flatten).Select(i => i.Text)];
+            string[] captions = [.. file.Items.OfType<ToolStripMenuItem>().SelectMany(Flatten).Select(i => i.Text ?? "")];
             string[] wanted = ["New from template...", "Recent", "Save as template...", "Recover work...", "Demo round", "Import", "Export",
                 "Explosive library CSV...", "Rock database CSV...", "About...", "Project settings...", "Options..."];
             Require(wanted.All(captions.Contains), $"the File menu lacks {string.Join(", ", wanted.Except(captions))}.");

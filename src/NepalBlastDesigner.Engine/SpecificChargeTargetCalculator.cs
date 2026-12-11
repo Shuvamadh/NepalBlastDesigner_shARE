@@ -82,7 +82,7 @@ internal static class SpecificChargeTargetCalculator
             primaryTarget = ntnuTarget;
             toleranceFraction = 0.25;
             bandLabel = "NTNU envelope";
-            trace.Add(new("Specific charge target (primary, NTNU envelope)", Math.Round(ntnuTarget, 2), "kg/sm3",
+            trace.Add(new("Specific charge target (primary, NTNU envelope)", Math.Round(ntnuTarget, 2), "kg/m3",
                 $"Digitized NTNU 2A-05 {(fig43 ? "Fig. 4.3 (64 mm, ANFO)" : anfo ? "Fig. 4.2 (ANFO)" : "Fig. 4.1 (cartridged)")} necessary-charging envelope by SPR class at area {faceAreaM2:0.##} m2, " +
                 $"x {(fig43 ? "Fig. 4.3" : "Fig. 4.1/4.2")} kbl charging factor at drilled length {drilledLengthM:0.##} m",
                 (fig43 ? NtnuNecessaryChargingCatalog.Fig43DigitizationMethod + "; " + NtnuNecessaryChargingCatalog.Fig43Citation

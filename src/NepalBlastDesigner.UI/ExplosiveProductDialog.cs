@@ -10,9 +10,13 @@ public sealed class ExplosiveProductDialog : Form
 
     public ExplosiveProduct Result { get; private set; }
 
+    private readonly ExplosiveProduct _initial;
+    private bool _userPicked;
+
     public ExplosiveProductDialog(ExplosiveProduct product, IEnumerable<ExplosiveProduct> library)
     {
         Result = Copy(product);
+        _initial = Copy(product);
         _library = library.Select(Copy).ToList();
         base.Text = "Explosive Details";
         Width = 820;
@@ -42,26 +46,223 @@ public sealed class ExplosiveProductDialog : Form
             "Select the main explosive product for the round. The engine varies charge quantity and stemming by hole zone; a different product per zone can be set in Charging Adjustments, Products by Zone.", ok);
     }
 
+    // UI-61: the library page is a grid of products with a filter, the derived values of the highlighted product for
+    // the hole diameter of the round, and a notice when the product is not a verified datasheet product.
+    private readonly DataGridView _libraryGrid = new() { AllowUserToResizeRows = false };
+    private readonly DataGridView _derivedGrid = new() { AllowUserToResizeRows = false };
+    private readonly TextBox _filter = new() { Dock = DockStyle.Fill, PlaceholderText = "Filter products: name, maker, type" };
+    private readonly CheckBox _undergroundOnly = new() { AutoSize = true, Text = "Underground only", Anchor = AnchorStyles.Left };
+    private readonly CheckBox _wetOnly = new() { AutoSize = true, Text = "Wet-hole suitable", Anchor = AnchorStyles.Left };
+    private readonly Label _derivedTitle = new() { Dock = DockStyle.Top, AutoSize = false, Height = 34, AutoEllipsis = true, Font = new Font("Segoe UI", 8.25f, FontStyle.Bold), ForeColor = UiPalette.MutedText, Padding = new Padding(0, 0, 0, 3), UseMnemonic = false };
+    private readonly ToolTip _tip = new();
+    private readonly Label _notice = new() { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), BackColor = Color.FromArgb(255, 246, 227), ForeColor = Color.FromArgb(90, 61, 0), UseMnemonic = false, Visible = false };
+    private readonly Label _libraryNote = new() { Dock = DockStyle.Fill, ForeColor = UiPalette.MutedText, UseMnemonic = false,
+        Text = "The selected product is used for every charged hole in this round; only the quantity changes by zone. Templates may be supplier or product placeholders unless marked datasheet verified." };
+    private double _holeDiameterMm;
+
+    /// <summary>
+    /// Hole diameter of the round, mm, for the "Derived" grid of the Library page. 0 = not given: the coupling ratio is left out.
+    /// Call site (MainForm.OpenExplosiveProductDialog): <c>using ExplosiveProductDialog dialog = new(...) { HoleDiameterMm = _input.HoleDiameter };</c>
+    /// </summary>
+    public double HoleDiameterMm
+    {
+        get => _holeDiameterMm;
+        set { _holeDiameterMm = value; RefreshDerived(); }
+    }
+
+    private ExplosiveProduct? SelectedLibraryProduct =>
+        _libraryGrid.CurrentRow?.Tag as ExplosiveProduct ?? _libraryGrid.SelectedRows.Cast<DataGridViewRow>().FirstOrDefault()?.Tag as ExplosiveProduct;
+
     private TabPage BuildLibraryTab()
     {
-        TableLayoutPanel table = Table();
-        ComboBox combo = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        combo.DataSource = _library;
-        combo.Format += (_, e) =>
+        TableLayoutPanel root = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(10) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        TableLayoutPanel bar = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, RowCount = 1 };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _filter.Margin = new Padding(0, 3, 10, 3);
+        _undergroundOnly.Margin = new Padding(0, 3, 10, 3);
+        _wetOnly.Margin = new Padding(0, 3, 10, 3);
+        Button load = new() { Text = "Load Selected Datasheet Template", AutoSize = true, MinimumSize = new Size(200, 28), Margin = new Padding(0, 0, 0, 0) };
+        Label filterLabel = new() { Text = "Filter products", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 6, 3), ForeColor = UiPalette.MutedText };
+        bar.Controls.Add(filterLabel, 0, 0);
+        bar.Controls.Add(_filter, 1, 0);
+        bar.Controls.Add(_undergroundOnly, 2, 0);
+        bar.Controls.Add(_wetOnly, 3, 0);
+        bar.Controls.Add(load, 4, 0);
+        root.Controls.Add(bar, 0, 0);
+
+        EngineeringGrid.Apply(_libraryGrid);
+        AddLibraryColumn("Product", "Product", 44, false);
+        AddLibraryColumn("Type", "Type", 15, false);
+        AddLibraryColumn("Density", "Density [kg/m\u00B3]", 12, true);
+        AddLibraryColumn("Diameter", "\u00D8 [mm]", 7, true);
+        AddLibraryColumn("VOD", "VOD [m/s]", 9, true);
+        AddLibraryColumn("RWS", "RWS [%]", 7, true);
+        AddLibraryColumn("Water", "Water", 10, false);
+        AddLibraryColumn("Status", "Status", 20, false);
+        _libraryGrid.ShowCellToolTips = true;
+        _libraryGrid.CellFormatting += (_, e) =>
         {
-            if (e.ListItem is ExplosiveProduct product) e.Value = ProductStatus.WithStatus(product); // DAT-9
+            if (e.RowIndex >= 0 && e.Value is string text && _libraryGrid.Columns[e.ColumnIndex].Tag is false)
+                _libraryGrid.Rows[e.RowIndex].Cells[e.ColumnIndex].ToolTipText = text;
         };
-        Button load = new() { Text = "Load Selected Datasheet Template", Dock = DockStyle.Top, Height = 30 };
-        load.Click += (_, _) =>
+        // Short text columns show their whole entry ("CartridgeEmulsion", "Excellent"); product names and status share the rest (full text in the tooltip).
+        foreach (string name in new[] { "Type", "Water" })
+            _libraryGrid.Columns[name]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
+        EngineeringDialogStyle.FitGridHeaders(_libraryGrid);
+        foreach (DataGridViewColumn column in _libraryGrid.Columns)
+            if (column.Tag is true)
+            {
+                column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                column.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
+            }
+        root.Controls.Add(_libraryGrid, 0, 1);
+
+        // Lower half: derived values of the highlighted product (left), notice (right).
+        TableLayoutPanel lower = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 8, 0, 0) };
+        lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        Panel derivedHost = new() { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 10, 0) };
+        EngineeringGrid.Apply(_derivedGrid);
+        _derivedGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Parameter", HeaderText = "Parameter", FillWeight = 58 });
+        _derivedGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Value", HeaderText = "Value", FillWeight = 22 });
+        _derivedGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Unit", HeaderText = "Unit", FillWeight = 20 });
+        _derivedGrid.ShowCellToolTips = true;
+        EngineeringDialogStyle.FitGridHeaders(_derivedGrid);
+        _derivedGrid.Columns["Value"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        _derivedGrid.Columns["Value"]!.DefaultCellStyle.ForeColor = UiPalette.MutedText; // read-only computed values in grey
+        _derivedGrid.Columns["Value"]!.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
+        _derivedGrid.Dock = DockStyle.Fill;
+        derivedHost.Controls.Add(_derivedGrid);
+        derivedHost.Controls.Add(_derivedTitle);
+        lower.Controls.Add(derivedHost, 0, 0);
+        lower.Controls.Add(_notice, 1, 0);
+        root.Controls.Add(lower, 0, 2);
+        root.Controls.Add(_libraryNote, 0, 3);
+        _libraryNote.AutoSize = true;
+        _libraryNote.MaximumSize = new Size(760, 0);
+
+        FillLibraryGrid();
+        // A DataGridView makes its first row current when it is first shown, which opened the dialog on "Nepal site
+        // supply" instead of the round's product. Re-apply the round's product (or no selection) once it is visible.
+        _libraryGrid.VisibleChanged += (_, _) =>
         {
-            if (combo.SelectedItem is not ExplosiveProduct selected) return;
+            if (_libraryGrid.Visible && !_userPicked) _libraryGrid.BeginInvoke(FillLibraryGrid);
+        };
+        _filter.TextChanged += (_, _) => FillLibraryGrid();
+        _undergroundOnly.CheckedChanged += (_, _) => FillLibraryGrid();
+        _wetOnly.CheckedChanged += (_, _) => FillLibraryGrid();
+        _libraryGrid.SelectionChanged += (_, _) => { if (_libraryGrid.Focused) _userPicked = true; RefreshDerived(); };
+        void LoadSelected()
+        {
+            if (SelectedLibraryProduct is not { } selected) return;
             Result = Copy(selected);
             WriteToFields(Result);
+        }
+        load.Click += (_, _) => LoadSelected();
+        _libraryGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) LoadSelected(); };
+        RefreshDerived();
+        return Page("Library", root);
+    }
+
+    private void AddLibraryColumn(string name, string header, float weight, bool numeric) =>
+        _libraryGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = header, FillWeight = weight, Tag = numeric });
+
+    private void FillLibraryGrid()
+    {
+        ExplosiveProduct? keep = _userPicked ? SelectedLibraryProduct : null;
+        ExplosiveProduct? current = keep is null && !_userPicked ? MatchCurrent() : null;
+        string text = _filter.Text.Trim();
+        _libraryGrid.Rows.Clear();
+        foreach (ExplosiveProduct p in _library)
+        {
+            if (_undergroundOnly.Checked && !p.UndergroundSuitable) continue;
+            if (_wetOnly.Checked && !p.WetHoleSuitable) continue;
+            if (text.Length > 0 &&
+                !(p.ToString().Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                  p.ExplosiveType.ToString().Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                  p.CartridgeDiameter.ToString("0.###", CultureInfo.InvariantCulture).Contains(text, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            int row = _libraryGrid.Rows.Add(p.ToString(), p.ExplosiveType.ToString(),
+                p.Density.ToString("N0", CultureInfo.InvariantCulture), p.CartridgeDiameter.ToString("0.##", CultureInfo.InvariantCulture),
+                p.VOD.ToString("N0", CultureInfo.InvariantCulture), p.RWS.ToString("0.#", CultureInfo.InvariantCulture),
+                p.WaterResistance.ToString(), ProductStatus.Label(p.VerificationStatus));
+            DataGridViewRow gridRow = _libraryGrid.Rows[row];
+            gridRow.Tag = p;
+            if (p.VerificationStatus == VerificationStatus.TemplateUnverified) gridRow.Cells["Status"].Style.ForeColor = UiPalette.Stale;
+            else if (p.VerificationStatus == VerificationStatus.Retired) gridRow.Cells["Status"].Style.ForeColor = Color.FromArgb(179, 38, 30);
+            if ((keep is not null && ReferenceEquals(keep, p)) || (current is not null && ReferenceEquals(current, p))) { gridRow.Selected = true; _libraryGrid.CurrentCell = gridRow.Cells[0]; }
+        }
+        if (keep is null && current is null && !_userPicked)
+        {
+            _libraryGrid.CurrentCell = null;
+            _libraryGrid.ClearSelection();
+        }
+        RefreshDerived();
+    }
+
+    /// <summary>The library entry that is the round's current product (same name and manufacturer; closest density when several), or null.</summary>
+    private ExplosiveProduct? MatchCurrent() => _library
+        .Where(p => string.Equals(p.ProductName, _initial.ProductName, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(p.Manufacturer, _initial.Manufacturer, StringComparison.OrdinalIgnoreCase))
+        .OrderBy(p => Math.Abs(p.Density - _initial.Density))
+        .FirstOrDefault();
+
+    /// <summary>Derived values with the same calculation as the Derived tab: linear charge and energy per metre of a full column.</summary>
+    private static (double KgPerM, double EnergyPerM) Derive(ExplosiveProduct p)
+    {
+        double diameterM = p.CartridgeDiameter / 1000.0;
+        double kgPerM = p.Density * Math.PI * diameterM * diameterM / 4.0;
+        return (kgPerM, kgPerM * p.SpecificEnergy);
+    }
+
+    private void RefreshDerived()
+    {
+        _derivedGrid.Rows.Clear();
+        ExplosiveProduct? p = SelectedLibraryProduct;
+        if (p is null)
+        {
+            _derivedTitle.Text = _userPicked || MatchCurrent() is not null
+                ? "DERIVED (select a product)"
+                : $"Current product not in library: {_initial.ProductName}. Select a library product to see its derived values.";
+            _notice.Visible = false;
+            return;
+        }
+        string hole = _holeDiameterMm > 0 ? $"\u00D8{_holeDiameterMm:0.##} mm hole" : "hole diameter not given";
+        _derivedTitle.Text = $"DERIVED FOR {hole.ToUpperInvariant()}{Environment.NewLine}{p.ProductName}";
+        _tip.SetToolTip(_derivedTitle, _derivedTitle.Text);
+        (double kgPerM, double energyPerM) = Derive(p);
+        if (_holeDiameterMm > 0)
+            _derivedGrid.Rows.Add("Coupling ratio d/D (cartridge \u00D8 / hole \u00D8)", (p.CartridgeDiameter / _holeDiameterMm).ToString("0.00", CultureInfo.InvariantCulture), "-");
+        _derivedGrid.Rows.Add("Linear charge \u03C1\u00B7\u03C0\u00B7d\u00B2/4, cartridge \u00D8", kgPerM.ToString("0.000", CultureInfo.InvariantCulture), "kg/m");
+        _derivedGrid.Rows.Add("Energy concentration", energyPerM.ToString("0.000", CultureInfo.InvariantCulture), "MJ/m");
+        double mass = p.CartridgeMass > 0 ? p.CartridgeMass : kgPerM * p.CartridgeLength / 1000.0;
+        _derivedGrid.Rows.Add("Cartridge mass", mass.ToString("0.000", CultureInfo.InvariantCulture), "kg");
+        if (p.CartridgeLength > 0)
+        {
+            double perMetre = 1000.0 / p.CartridgeLength;
+            _derivedGrid.Rows.Add("Cartridges per metre, end to end", perMetre.ToString("0.0", CultureInfo.InvariantCulture), "pcs/m");
+            // Packed string mass (cartridge mass x count) differs from rho*pi*d^2/4 because a cartridge is not a solid cylinder of the stated density.
+            _derivedGrid.Rows.Add("Cartridge string mass, end to end (mass \u00D7 pcs/m)", (mass * perMetre).ToString("0.000", CultureInfo.InvariantCulture), "kg/m");
+        }
+
+        string? notice = p.VerificationStatus switch
+        {
+            VerificationStatus.TemplateUnverified => "Template values, not a datasheet. Enter the values of the real product from its supplier datasheet before this round is issued; the round sheet and the approval check will flag it.",
+            VerificationStatus.Retired => "This product is marked as retired and is not for use.",
+            _ => null
         };
-        Add(table, "Library product", combo);
-        Add(table, "", load);
-        Add(table, "Library note", InfoBox("Templates may be supplier/product placeholders unless marked datasheet verified. The selected product is used for every charged hole in this round; only the quantity changes by zone.", multiline: true));
-        return Page("Library", table);
+        _notice.Visible = notice is not null;
+        if (notice is not null) _notice.Text = "\u25B2  " + notice;
     }
 
     private TabPage BuildProductTab()
@@ -106,9 +307,7 @@ public sealed class ExplosiveProductDialog : Form
     {
         TextBox box = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
         ExplosiveProduct p = Read();
-        double diameterM = p.CartridgeDiameter / 1000.0;
-        double kgPerM = p.Density * Math.PI * diameterM * diameterM / 4.0;
-        double energyPerM = kgPerM * p.SpecificEnergy;
+        (double kgPerM, double energyPerM) = Derive(p);
         box.Text =
             $"Linear charge concentration: {kgPerM:F3} kg/m{Environment.NewLine}" +
             $"Energy concentration: {energyPerM:F3} MJ/m{Environment.NewLine}" +

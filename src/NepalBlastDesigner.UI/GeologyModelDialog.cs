@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Text.RegularExpressions;
 using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Engine;
 
@@ -8,6 +9,13 @@ public sealed class GeologyModelDialog : Form
 {
     private readonly Dictionary<string, Control> _fields = new(StringComparer.OrdinalIgnoreCase);
     private readonly TextBox _derived = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
+
+    /// <summary>Optional numbers where 0 means "not entered / use the engine default" (see InputLimits). They are shown blank
+    /// (never as 0, which the shared typical-range check would flag) and a blank box reads back as 0.</summary>
+    private static readonly HashSet<string> BlankMeansNotEntered = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TensileStrengthMpa", "YoungsModulusGpa", "PWaveVelocityMS", "PoissonsRatio", "Mi", "ProtodyakonovF", "JointSpacing"
+    };
 
     public DesignInput Result { get; private set; }
 
@@ -84,7 +92,7 @@ public sealed class GeologyModelDialog : Form
             // Fill the rock type, description and laboratory values the source publishes; others stay as entered.
             DesignInput probe = Read();
             RockCatalog.ApplyTo(rock, probe);
-            if (_fields.TryGetValue("RockType", out Control? rt) && rt is ComboBox rtBox) rtBox.SelectedItem = probe.RockType.ToString();
+            if (_fields.TryGetValue("RockType", out Control? rt) && rt is ComboBox rtBox) SelectEnum(rtBox, probe.RockType.ToString());
             SetText("LithologyDescription", probe.LithologyDescription);
             SetNumber("RockDensityGcm3", probe.RockDensityGcm3);
             SetNumber("UCS", probe.UCS);
@@ -106,7 +114,10 @@ public sealed class GeologyModelDialog : Form
         if (_fields.TryGetValue(key, out Control? c) && c is TextBox box) box.Text = value;
     }
 
-    private void SetNumber(string key, double value) => SetText(key, value.ToString("0.###", CultureInfo.InvariantCulture));
+    private void SetNumber(string key, double value) => SetText(key, FormatNumber(key, value));
+
+    private static string FormatNumber(string key, double value) =>
+        value == 0 && BlankMeansNotEntered.Contains(key) ? "" : value.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The catalogue id stays only while every value the entry publishes is still the entered value.</summary>
     private static string CatalogueIdIfUnchanged(RockCatalogEntry? rock, DesignInput input)
@@ -327,7 +338,21 @@ public sealed class GeologyModelDialog : Form
 
     private void Add(TableLayoutPanel table, string label, Control control)
     {
-        EngineeringDialogStyle.AddInputRow(table, label, control, guideKey: GuideKey(control));
+        // The caption-wrap estimate is in device pixels; 96-dpi 250 wrapped "(record only)" captions at 150 % and doubled the row.
+        EngineeringDialogStyle.AddInputRow(table, label, control, assumedLabelColumnWidth: (int)Math.Ceiling(340 * DeviceDpi / 96f), guideKey: GuideKey(control));
+        // The row stretches the editor to the full cell, so the (centred) caption sits lower than a fixed-height editor.
+        // Anchoring left/right instead of docking centres the editor vertically on the caption.
+        switch (control)
+        {
+            case TextBox { Multiline: false } or ComboBox or NumericUpDown:
+                control.Dock = DockStyle.None;
+                control.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+                break;
+            case CheckBox:
+                control.Dock = DockStyle.None;
+                control.Anchor = AnchorStyles.Left;
+                break;
+        }
     }
 
     // UI-33: the guide key of a field is the key it was registered under in _fields.
@@ -349,7 +374,8 @@ public sealed class GeologyModelDialog : Form
 
     private TextBox NumberField(string key, double value)
     {
-        TextBox box = new() { Text = value.ToString("0.###", CultureInfo.InvariantCulture), Dock = DockStyle.Fill };
+        TextBox box = new() { Text = FormatNumber(key, value), Dock = DockStyle.Fill };
+        if (BlankMeansNotEntered.Contains(key)) box.PlaceholderText = "not entered";
         _fields[key] = box;
         return box;
     }
@@ -364,16 +390,38 @@ public sealed class GeologyModelDialog : Form
     private ComboBox EnumField<T>(string key, T value) where T : struct, Enum
     {
         ComboBox combo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-        combo.Items.AddRange(Enum.GetNames<T>());
-        combo.SelectedItem = value.ToString();
+        // Items show readable names ("Combined advanced"); the enum name stays the bound value.
+        combo.Items.AddRange(Enum.GetNames<T>().Select(n => (object)new EnumItem(n)).ToArray());
+        SelectEnum(combo, value.ToString());
         _fields[key] = combo;
         return combo;
     }
 
+    /// <summary>A combo entry: the enum member name is the value, <see cref="Humanize"/> is what the user reads.</summary>
+    private sealed record EnumItem(string Name)
+    {
+        public override string ToString() => Humanize(Name);
+    }
+
+    private static void SelectEnum(ComboBox combo, string name) =>
+        combo.SelectedItem = combo.Items.OfType<EnumItem>().FirstOrDefault(i => i.Name == name);
+
+    /// <summary>"CombinedAdvanced" becomes "Combined advanced"; all-capital words (TBM) are kept.</summary>
+    internal static string Humanize(string name)
+    {
+        string[] words = Regex.Split(name, @"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])");
+        return string.Join(" ", words.Select((w, i) => i == 0 || (w.Length > 1 && w.All(char.IsUpper)) ? w : w.ToLowerInvariant()));
+    }
+
     private string TextValue(string key, string fallback) => _fields.TryGetValue(key, out Control? c) && c is TextBox box ? box.Text : fallback;
-    private double Num(string key, double fallback) => _fields.TryGetValue(key, out Control? c) && c is TextBox box && double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+    private double Num(string key, double fallback)
+    {
+        if (!_fields.TryGetValue(key, out Control? c) || c is not TextBox box) return fallback;
+        if (BlankMeansNotEntered.Contains(key) && string.IsNullOrWhiteSpace(box.Text)) return 0;
+        return double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+    }
     private bool BoolValue(string key, bool fallback) => _fields.TryGetValue(key, out Control? c) && c is CheckBox box ? box.Checked : fallback;
-    private T EnumValue<T>(string key, T fallback) where T : struct, Enum => _fields.TryGetValue(key, out Control? c) && c is ComboBox combo && combo.SelectedItem is string text && Enum.TryParse(text, out T value) ? value : fallback;
+    private T EnumValue<T>(string key, T fallback) where T : struct, Enum => _fields.TryGetValue(key, out Control? c) && c is ComboBox combo && combo.SelectedItem is EnumItem item && Enum.TryParse(item.Name, out T value) ? value : fallback;
 
     private static DesignInput Copy(DesignInput source) => new()
     {

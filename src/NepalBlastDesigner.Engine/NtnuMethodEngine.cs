@@ -539,9 +539,9 @@ public static class NtnuMethodEngine
         DesignTotals.Totals totals = DesignTotals.Compute(holes, volume, input);
         double drilling = totals.Drilling;
         double charge = totals.Charge;
-        trace.Add(new("Specific charge (result)", Math.Round(volume > 0 ? charge / volume : 0, 2), "kg/sm3", "total charge / (face area * advance)", "computed"));
-        trace.Add(new("Specific drilling (result)", Math.Round(volume > 0 ? drilling / volume : 0, 2), "m/sm3", "total drilled metres / (face area * advance)", "computed"));
-        trace.Add(new("Specific hole (result)", Math.Round(volume > 0 ? holes.Count / volume : 0, 3), "hole/sm3", "total holes / (face area * advance) - FR-01-style summary strip metric", "computed"));
+        trace.Add(new("Specific charge (result)", Math.Round(volume > 0 ? charge / volume : 0, 2), "kg/m3", "total charge / (face area * advance)", "computed"));
+        trace.Add(new("Specific drilling (result)", Math.Round(volume > 0 ? drilling / volume : 0, 2), "m/m3", "total drilled metres / (face area * advance)", "computed"));
+        trace.Add(new("Specific hole (result)", Math.Round(volume > 0 ? holes.Count / volume : 0, 3), "hole/m3", "total holes / (face area * advance) - FR-01-style summary strip metric", "computed"));
         trace.Add(new("Charge concentration (result)", Math.Round(drilling > 0 ? charge / drilling : 0, 3), "kg/m", "total charge / total drilled metres, round-wide average - FR-01-style summary strip metric", "computed"));
 
         input.Advance = Math.Round(advance, 2);

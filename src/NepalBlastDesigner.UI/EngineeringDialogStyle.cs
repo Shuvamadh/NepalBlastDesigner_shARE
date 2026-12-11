@@ -8,12 +8,12 @@ namespace NepalBlastDesigner.UI;
 /// </summary>
 internal static class EngineeringDialogStyle
 {
-    private static readonly Color Window = Color.FromArgb(245, 246, 248);
-    private static readonly Color Surface = Color.White;
-    private static readonly Color Border = Color.FromArgb(205, 211, 218);
-    private static readonly Color Text = Color.FromArgb(35, 43, 52);
-    private static readonly Color Muted = Color.FromArgb(91, 103, 116);
-    private static readonly Color Accent = Color.FromArgb(43, 111, 145);
+    private static Color Window => UiPalette.Panel;
+    private static Color Surface => UiPalette.Surface;
+    private static Color Border => UiPalette.DialogBorder;
+    private static Color Text => UiPalette.DialogText;
+    private static Color Muted => UiPalette.DialogMutedText;
+    private static Color Accent => UiPalette.Accent; // UI-63: one accent app-wide (was 43,111,145)
 
     internal static void Apply(Form form, string heading, string description, Button primaryButton)
     {
@@ -50,7 +50,7 @@ internal static class EngineeringDialogStyle
         int measureWidth = Math.Max(200, form.Width - 18 - 18 - 8 - 4); // header padding + accent bar + note's own left padding
         Size measured = TextRenderer.MeasureText(description, noteFont, new Size(measureWidth, int.MaxValue),
             TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-        int headerHeight = Math.Max(72, titleHeight + headerPaddingV + measured.Height + 4);
+        int headerHeight = Math.Max(56, titleHeight + headerPaddingV + measured.Height + 4);
 
         Panel header = new()
         {
@@ -107,14 +107,150 @@ internal static class EngineeringDialogStyle
 
         form.Controls.Add(body);
         form.Controls.Add(header);
+        header.Paint += (_, e) =>
+        {
+            using Pen line = new(Border);
+            e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
+        };
         StyleTree(body);
         StylePrimaryButton(primaryButton);
+        BuildShell(form, body, primaryButton);
         DialogScreenFit.Attach(form);
+    }
+
+    private const int NavWidth = 200;
+    private const int ChecksHeight = 90;
+
+    /// <summary>UI-59: page list (when the body holds a TabControl with two or more pages), Checks pane and
+    /// standard footer. The dialogs keep every control they created; this only re-parents and restyles.</summary>
+    private static void BuildShell(Form form, Panel body, Button primaryButton)
+    {
+        DialogShellState state = new(form);
+        TabControl? tabs = body.Controls.OfType<TabControl>().FirstOrDefault(t => t.TabPages.Count >= 2);
+
+        // Footer: the container that holds the primary button, when it is a direct bottom-docked child of the body.
+        Control? footer = primaryButton.Parent;
+        while (footer is not null && footer.Parent != body) footer = footer.Parent;
+        if (footer is not null && footer.Dock != DockStyle.Bottom) footer = null;
+
+        int growWidth = 0, growHeight = 0;
+        if (tabs is not null)
+        {
+            int index = body.Controls.GetChildIndex(tabs);
+            Panel host = new() { Dock = DockStyle.Fill, BackColor = Surface, BorderStyle = BorderStyle.FixedSingle };
+            EngineeringDialogNav nav = new(tabs) { Width = NavWidth };
+            body.Controls.Remove(tabs);
+            tabs.Dock = DockStyle.Fill;
+            host.Controls.Add(tabs);
+            host.Controls.Add(nav);
+            body.Controls.Add(host);
+            body.Controls.SetChildIndex(host, index);
+            foreach (TabPage page in tabs.TabPages)
+            {
+                // A page holding only the scrolling grid made by CreateInputPage runs edge to edge.
+                bool gridPage = page.Controls.Count == 1 && page.Controls[0] is Panel { AutoScroll: true };
+                page.Padding = gridPage ? Padding.Empty : new Padding(8);
+            }
+            TabStripHider.Attach(tabs);
+            state.Tabs = tabs;
+            state.Nav = nav;
+            growWidth = NavWidth;
+        }
+
+        if (footer is not null) WrapFooter(form, body, footer, primaryButton);
+
+        if (tabs is not null || AnyGuide(body))
+        {
+            DialogChecksPane pane = new();
+            body.Controls.Add(pane);
+            if (footer?.Parent is { } footerHost && footerHost != body) body.Controls.SetChildIndex(pane, body.Controls.GetChildIndex(footerHost));
+            state.AttachPane(pane);
+            growHeight = ChecksHeight;
+        }
+
+        if (growWidth > 0 || growHeight > 0)
+        {
+            // Sizes are 96-dpi pixels here; the form's AutoScale scales them with the rest of the dialog.
+            form.MinimumSize = new Size(form.MinimumSize.Width + growWidth, form.MinimumSize.Height + growHeight);
+            form.Size = new Size(form.Width + growWidth, form.Height + growHeight);
+        }
+    }
+
+    private static bool AnyGuide(Control root) =>
+        root.Controls.Cast<Control>().Any(c => GuideOf(c) is not null || (c.HasChildren && AnyGuide(c)));
+
+    private static void WrapFooter(Form form, Panel body, Control footer, Button primaryButton)
+    {
+        int index = body.Controls.GetChildIndex(footer);
+        Panel host = new() { Dock = DockStyle.Bottom, Height = Math.Max(footer.Height, 46), BackColor = Window };
+        body.Controls.Remove(footer);
+        footer.Dock = DockStyle.Fill;
+        footer.BackColor = Window;
+        host.Controls.Add(footer);
+
+        // Cancel sits left of the primary button, both right-aligned.
+        if (footer is FlowLayoutPanel { FlowDirection: FlowDirection.RightToLeft } flow
+            && form.CancelButton is Button cancel && cancel.Parent == flow && primaryButton.Parent == flow)
+        {
+            flow.Controls.SetChildIndex(primaryButton, 0);
+            flow.Controls.SetChildIndex(cancel, 1);
+        }
+
+        // Help (F1) opens the quick-start guide that ships with the program (HelpFiles).
+        // Dock ignores Margin, so the button fills a padded wrapper: normal height, centred like Cancel/Apply.
+        Button help = new() { Text = "Help (F1)", Dock = DockStyle.Fill, TabStop = false };
+        StyleSecondaryButton(help);
+        help.Height = 30;
+        Panel helpHost = new() { Dock = DockStyle.Left, Width = 112, Padding = new Padding(8, 8, 8, 8), BackColor = Window };
+        helpHost.Controls.Add(help);
+        help.Click += (_, _) => HelpFiles.Open(form, HelpFiles.QuickStart);
+        host.Controls.Add(helpHost);
+        form.KeyPreview = true;
+        form.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.F1 && e.Modifiers == Keys.None) { e.Handled = true; HelpFiles.Open(form, HelpFiles.QuickStart); }
+        };
+        host.Paint += (_, e) =>
+        {
+            using Pen line = new(Border);
+            e.Graphics.DrawLine(line, 0, 0, host.Width, 0);
+        };
+        body.Controls.Add(host);
+        body.Controls.SetChildIndex(host, index);
+    }
+
+    /// <summary>Replaces the page-list footnote text (muted, under the list). Does nothing for a dialog without a page list.</summary>
+    internal static void SetNavFootnote(Form form, string? text) => DialogShellState.Of(form)?.Nav?.SetFootnote(text);
+
+    /// <summary>UI-59: draws a status glyph and a muted right-aligned meta text before/after the page title in the page list.</summary>
+    internal static void SetPageStatus(TabPage page, PageStatus status, string? meta)
+    {
+        EngineeringDialogNav.SetStatus(page, status, meta);
+        DialogShellState.Of(page.FindForm())?.Nav?.RefreshList();
+    }
+
+    /// <summary>UI-59: replaces the dialog-supplied lines of the Checks pane. Ignored for a form not styled by Apply.</summary>
+    internal static void SetChecks(Form form, IEnumerable<DialogCheck> checks)
+    {
+        if (DialogShellState.Of(form) is not { } state) return;
+        state.Explicit.Clear();
+        state.Explicit.AddRange(checks);
+        state.Refresh();
     }
 
     internal static bool ShowValidation(Form owner, string subject, IEnumerable<string> errors)
     {
         string[] messages = [.. errors.Where(e => !string.IsNullOrWhiteSpace(e)).Distinct()];
+        // UI-59: a dialog styled with a Checks pane lists the errors there (no modal box).
+        if (DialogShellState.Of(owner) is { Pane: not null } state)
+        {
+            state.Validation.Clear();
+            state.Validation.AddRange(messages.Select(m => new DialogCheck(DialogCheckLevel.Error, null, m)));
+            state.Refresh();
+            if (messages.Length == 0) return true;
+            state.Pane.Collapsed = false;
+            return false;
+        }
         if (messages.Length == 0) return true;
         MessageBox.Show(owner,
             "Please correct the following inputs:" + Environment.NewLine + Environment.NewLine +
@@ -125,6 +261,11 @@ internal static class EngineeringDialogStyle
         return false;
     }
 
+    private static Color HeaderFill => UiPalette.GridHeader;
+
+    /// <summary>UI-59: a four-column property grid, Parameter | Value | Unit | Typical range, with a grey
+    /// header row and 1 px row separators. <see cref="AddInputRow"/> fills it; info bands and other
+    /// full-width controls span the Value, Unit and Range columns.</summary>
     internal static TableLayoutPanel CreateInputTable()
     {
         TableLayoutPanel table = new()
@@ -132,60 +273,181 @@ internal static class EngineeringDialogStyle
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
+            ColumnCount = 4,
             RowCount = 0,
-            Padding = new Padding(12, 10, 12, 12),
+            Padding = Padding.Empty,
+            Margin = Padding.Empty,
             BackColor = Surface
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+
+        table.RowCount = 1;
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        string[] titles = ["Parameter", "Value", "Unit", "Typical range"];
+        for (int column = 0; column < titles.Length; column++)
+        {
+            table.Controls.Add(new Label
+            {
+                Text = titles[column],
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(column == 0 ? 8 : 4, 0, 4, 0),
+                Font = new Font("Segoe UI Semibold", 8.25f),
+                ForeColor = Muted,
+                BackColor = Color.Transparent,
+                UseMnemonic = false,
+                Margin = Padding.Empty
+            }, column, 0);
+        }
+        // Header fill and 1 px separators are painted per cell, so they follow the rows' real (DPI-scaled) bounds.
+        table.CellPaint += (_, e) =>
+        {
+            if (e.Row == 0)
+                using (SolidBrush fill = new(HeaderFill)) e.Graphics.FillRectangle(fill, e.CellBounds);
+            using Pen line = new(e.Row == 0 ? Border : UiPalette.GridLine);
+            e.Graphics.DrawLine(line, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
+        };
         return table;
     }
 
+    private const int CompactRowHeight = 26;
+
+    /// <summary>Adds one grid row. <paramref name="height"/> is a minimum for tall editors: the default (or
+    /// anything up to 38) gives the compact 26 px row, which still grows for a wrapping caption or a tall editor.</summary>
     internal static void AddInputRow(TableLayoutPanel table, string caption, Control editor, int height = 38, int assumedLabelColumnWidth = 250, string? guideKey = null)
     {
         int row = table.RowCount++;
-        // UI-33: an input with a DesignInputGuide entry takes its caption (label, unit, and a
-        // "record only" marker when no calculation reads it) and its tooltip from the guide, so
-        // every dialog describes an input the same way.
+        // UI-33: an input with a DesignInputGuide entry takes its label, unit, typical range and tooltip from the
+        // guide, so every dialog describes an input the same way. Without one, "Label, unit" is split here.
         InputGuideEntry? guide = DesignInputGuide.Find(guideKey);
-        if (guide is not null) caption = guide.Caption;
-
-        // Long captions (e.g. "Planned round advance, m (set in Drilling & Cut)") were being
-        // silently cut off mid-word because the label had no way to wrap and the row height
-        // never grew to fit it - found via --screenshot-input-dialogs (06_drilling_and_cut,
-        // 08_charging_adjustments, 2026-09-23). table.Width is not yet meaningful here (the
-        // table is docked/auto-sized by its eventual parent, laid out after this call), so
-        // assume the label column's approximate real width the same way CreateInfoBand assumes
-        // its editor column width: 38% of a ~760px dialog, minus the table/label padding.
-        // Callers with a narrower dialog (e.g. HolesOnLineDialog) should pass their own
-        // narrower estimate so short captions don't get wrapped/clipped unnecessarily.
-        Size measuredCaption = TextRenderer.MeasureText(caption, table.Font,
-            new Size(assumedLabelColumnWidth, int.MaxValue), TextFormatFlags.WordBreak);
-        int rowHeight = Math.Max(height, Math.Max(editor.MinimumSize.Height + 10, measuredCaption.Height + 14));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
-        table.Controls.Add(new Label
+        bool fullWidth = IsFullWidth(editor);
+        string label, unit = "", range = "";
+        if (guide is not null)
         {
-            Text = caption,
+            label = fullWidth ? guide.Caption : guide.Label + CaptionSuffix(guide);
+            if (!fullWidth) { unit = guide.Unit; range = RangeOnly(guide); }
+        }
+        else if (fullWidth) label = caption;
+        else (label, unit) = SplitCaption(caption);
+
+        // Long captions (e.g. "Planned round advance (set in Drilling & Cut)") would be cut off mid-word because
+        // a label cannot wrap past a fixed row height, so measure the caption and grow the row. table.Width is not
+        // meaningful yet (the table is laid out by its eventual parent), hence the caller's column-width estimate.
+        Size measuredCaption = TextRenderer.MeasureText(label, table.Font,
+            new Size(assumedLabelColumnWidth, int.MaxValue), TextFormatFlags.WordBreak);
+        int rowMin = height <= 38 ? CompactRowHeight : height;
+        int rowHeight = Math.Max(rowMin, Math.Max(editor.MinimumSize.Height + 10, measuredCaption.Height + 10));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
+
+        Label parameter = new()
+        {
+            Text = label,
             Dock = DockStyle.Fill,
             AutoEllipsis = false,
             TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(4, 0, 10, 0),
+            Padding = new Padding(8, 0, 6, 0),
+            Margin = Padding.Empty,
             ForeColor = Text,
-            // Without this, a literal "&" in a caption (e.g. "set in Drilling & Cut") is
-            // swallowed as a mnemonic-escape marker instead of being displayed - these labels
-            // are not accelerator targets, so mnemonics serve no purpose here. Same root cause
-            // documented and fixed for ribbon buttons in RibbonShellControl.cs.
+            // A literal "&" in a caption (e.g. "set in Drilling & Cut") must be displayed, not swallowed as a
+            // mnemonic marker; see RibbonShellControl.cs for the same fix on ribbon buttons.
             UseMnemonic = false
-        }, 0, row);
-        editor.Margin = new Padding(6, 6, 4, 5);
+        };
+        table.Controls.Add(parameter, 0, row);
+        editor.Margin = new Padding(4, 1, 4, 1);
         editor.Dock = DockStyle.Fill;
         table.Controls.Add(editor, 1, row);
-        if (guide is not null) AttachGuide((Label)table.GetControlFromPosition(0, row)!, editor, guide);
+        if (fullWidth)
+        {
+            table.SetColumnSpan(editor, 3);
+        }
+        else
+        {
+            Label unitLabel = MutedCell(unit, 4);
+            Label rangeLabel = MutedCell(range, 4);
+            table.Controls.Add(unitLabel, 2, row);
+            table.Controls.Add(rangeLabel, 3, row);
+            if (editor is TextBox { Multiline: false } box && (unit.Length > 0 || guide?.TypicalMin is not null || guide?.TypicalMax is not null))
+                box.TextAlign = HorizontalAlignment.Right; // numbers line up on the right edge
+            if (guide is not null)
+            {
+                GuideTips.SetToolTip(unitLabel, guide.Tooltip);
+                GuideTips.SetToolTip(rangeLabel, guide.Tooltip);
+                if (guide.Use is InputUse.RecordOnly or InputUse.Retired) { unitLabel.ForeColor = Muted; rangeLabel.ForeColor = Muted; }
+            }
+        }
+        if (guide is not null) AttachGuide(parameter, editor, guide);
+    }
+
+    private static Label MutedCell(string text, int left) => new()
+    {
+        Text = text,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Padding = new Padding(left, 0, 4, 0),
+        Margin = Padding.Empty,
+        ForeColor = Muted,
+        UseMnemonic = false
+    };
+
+    /// <summary>Info bands, multi-line and other non-field controls span the Value, Unit and Range columns.</summary>
+    private static bool IsFullWidth(Control editor) =>
+        editor is Label || editor.MinimumSize.Height > 40 ||
+        editor is not (TextBox { Multiline: false } or ComboBox or NumericUpDown or CheckBox or DateTimePicker or MaskedTextBox);
+
+    private static string CaptionSuffix(InputGuideEntry guide) => guide.Use switch
+    {
+        InputUse.RecordOnly => " (record only)",
+        InputUse.Retired => " (not used)",
+        _ => ""
+    };
+
+    /// <summary>Typical range without the unit (it has its own column): "0.5 to 3", "at least 5" or "at most 90".</summary>
+    internal static string RangeOnly(InputGuideEntry guide)
+    {
+        static string Num(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        if (guide.TypicalMin is double min && guide.TypicalMax is double max) return $"{Num(min)} to {Num(max)}";
+        if (guide.TypicalMin is double only) return "at least " + Num(only);
+        return guide.TypicalMax is double top ? "at most " + Num(top) : "";
+    }
+
+    private static readonly HashSet<string> UnitTokens = new(StringComparer.Ordinal)
+    {
+        "m", "mm", "cm", "km", "kg", "g", "t", "%", "deg", "\u00B0", "MPa", "GPa", "kPa", "kN", "kg/m3", "kg/m", "m/s", "mm/s",
+        "ms", "s", "g/cm3", "MJ/kg", "L/kg", "m2", "m3", "Hz", "h"
+    };
+
+    private static bool IsUnit(string text) => text.Length <= 10 && UnitTokens.Contains(text);
+
+    /// <summary>Splits a caption "Label, unit" (or "Label (unit)") into label and unit when the unit is a
+    /// short known token; "Label, unit (note)" keeps the note with the label. Anything else stays whole.</summary>
+    internal static (string Label, string Unit) SplitCaption(string caption)
+    {
+        int comma = caption.LastIndexOf(", ", StringComparison.Ordinal);
+        if (comma > 0)
+        {
+            string tail = caption[(comma + 2)..];
+            if (IsUnit(tail)) return (caption[..comma], tail);
+            int space = tail.IndexOf(" (", StringComparison.Ordinal);
+            if (space > 0 && tail.EndsWith(')') && IsUnit(tail[..space])) return (caption[..comma] + tail[space..], tail[..space]);
+        }
+        if (caption.EndsWith(')'))
+        {
+            int open = caption.LastIndexOf(" (", StringComparison.Ordinal);
+            if (open > 0 && IsUnit(caption[(open + 2)..^1])) return (caption[..open], caption[(open + 2)..^1]);
+        }
+        return (caption, "");
     }
 
     private static readonly ToolTip GuideTips = new() { AutoPopDelay = 30000, InitialDelay = 350, ReshowDelay = 100, ShowAlways = true };
-    private static readonly Color OutsideRange = Color.FromArgb(255, 243, 205);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, InputGuideEntry> Bindings = [];
+
+    /// <summary>The guide entry a numeric box was attached to by <see cref="AttachGuide(Control?, Control, InputGuideEntry)"/>, if any.</summary>
+    internal static InputGuideEntry? GuideOf(Control control) => Bindings.TryGetValue(control, out InputGuideEntry? g) ? g : null;
+
+    private static Color OutsideRange => UiPalette.OutsideRange;
 
     /// <summary>UI-33: tooltip with help, unit, typical range and how the calculation uses the
     /// input; record-only captions in muted text; a numeric box outside the typical range turns
@@ -201,12 +463,15 @@ internal static class EngineeringDialogStyle
         GuideTips.SetToolTip(editor, tip);
         if (editor is TextBox box && (guide.TypicalMin is not null || guide.TypicalMax is not null))
         {
+            Bindings.Remove(box);
+            Bindings.Add(box, guide);
             void Update()
             {
                 if (box.ReadOnly) return;
                 bool outside = double.TryParse(box.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v)
                     && guide.IsOutsideTypicalRange(v);
                 box.BackColor = outside ? OutsideRange : Surface;
+                DialogShellState.Of(box)?.Refresh(); // live "outside the typical range" line in the Checks pane
                 GuideTips.SetToolTip(box, outside ? $"Outside the typical range ({guide.RangeText}). Check the value.{Environment.NewLine}{Environment.NewLine}{tip}" : tip);
             }
             box.TextChanged += (_, _) => Update();
@@ -269,7 +534,7 @@ internal static class EngineeringDialogStyle
             Text = text,
             AutoEllipsis = !multiline,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.FromArgb(247, 249, 251),
+            BackColor = UiPalette.ReadOnlyField,
             ForeColor = Muted,
             Padding = new Padding(8, 6, 8, 6),
             MinimumSize = new Size(0, minHeight),
@@ -307,7 +572,7 @@ internal static class EngineeringDialogStyle
                     break;
                 case TextBox box:
                     box.BorderStyle = BorderStyle.FixedSingle;
-                    box.BackColor = box.ReadOnly ? Color.FromArgb(247, 249, 251) : Surface;
+                    box.BackColor = box.ReadOnly ? UiPalette.ReadOnlyField : Surface;
                     box.ForeColor = box.ReadOnly ? Muted : Text;
                     break;
                 case ComboBox combo:
@@ -335,6 +600,34 @@ internal static class EngineeringDialogStyle
         }
     }
 
+    /// <summary>
+    /// One-line column headers: wrapping header text sits higher than single-line neighbours and is cut. Turns
+    /// wrapping off and keeps every column at least as wide as its (bold) header at the grid's current DPI.
+    /// </summary>
+    internal static void FitGridHeaders(DataGridView grid)
+    {
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        void Fit()
+        {
+            Font font = grid.ColumnHeadersDefaultCellStyle.Font ?? grid.Font;
+            foreach (DataGridViewColumn column in grid.Columns)
+            {
+                int w = TextRenderer.MeasureText(column.HeaderText, font, new Size(int.MaxValue, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                // The grid's own header measure includes the cell's text margins, which the plain measure missed.
+                int header = grid.IsHandleCreated ? column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.ColumnHeader, true) : 0;
+                column.MinimumWidth = Math.Max(20, Math.Max(header + grid.LogicalToDeviceUnits(4), w + grid.LogicalToDeviceUnits(14)));
+            }
+        }
+        grid.HandleCreated += (_, _) => Fit();
+        grid.DpiChangedAfterParent += (_, _) => Fit();
+        // The dialog's DPI scaling can enlarge the header font after the handle exists; measuring only then left
+        // headers such as "Density [kg/m³]" clipped at 150 %. Measure again with the font that is drawn.
+        grid.FontChanged += (_, _) => Fit();
+        grid.ColumnHeadersDefaultCellStyleChanged += (_, _) => Fit();
+        grid.VisibleChanged += (_, _) => { if (grid.Visible) Fit(); };
+        if (grid.IsHandleCreated) Fit();
+    }
+
     private static void StylePrimaryButton(Button button)
     {
         button.FlatStyle = FlatStyle.Flat;
@@ -345,6 +638,15 @@ internal static class EngineeringDialogStyle
         button.Height = Math.Max(30, button.Height);
         button.Width = Math.Max(96, button.Width);
         button.Text = button.Text.Equals("OK", StringComparison.OrdinalIgnoreCase) ? "Apply" : button.Text;
+        // A disabled flat button draws system grey text whatever ForeColor says: grey text on the accent fill is unreadable,
+        // so the disabled state uses a light fill and the enabled state the accent fill with white text.
+        void Paint()
+        {
+            button.BackColor = button.Enabled ? Accent : UiPalette.DisabledFill;
+            button.ForeColor = button.Enabled ? Color.White : UiPalette.DisabledText;
+        }
+        button.EnabledChanged += (_, _) => Paint();
+        Paint();
     }
 
     private static void StyleSecondaryButton(Button button)

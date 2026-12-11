@@ -41,6 +41,13 @@ public static class UserPreferences
         set { _data.TablesVisible = value; Save(); }
     }
 
+    /// <summary>UI-60: model tree on the left. Null = never chosen, so the shell decides from the window width.</summary>
+    public static bool? ModelTreeVisible
+    {
+        get => _data.ModelTreeVisible;
+        set { _data.ModelTreeVisible = value; Save(); }
+    }
+
     public static bool DesignBasisVisible
     {
         get => _data.DesignBasisVisible;
@@ -93,6 +100,19 @@ public static class UserPreferences
         Save();
     }
 
+    /// <summary>EXP-14: the folder the Export dialog wrote to last, and the deliverables that were ticked (comma separated ids).</summary>
+    public static string LastExportFolder
+    {
+        get => _data.LastExportFolder;
+        set { _data.LastExportFolder = value; Save(); }
+    }
+
+    public static string LastExportTicks
+    {
+        get => _data.LastExportTicks;
+        set { _data.LastExportTicks = value; Save(); }
+    }
+
     private const int MaxRecentProjects = 8;
 
     /// <summary>Smokes and screenshots run on the built-in defaults and never touch the user's saved layout.</summary>
@@ -143,6 +163,7 @@ public static class UserPreferences
         public bool FirstRunChecklistDismissed { get; set; }
         public double BottomSplitterRatio { get; set; } = 0.62;
         public bool? TablesVisible { get; set; }
+        public bool? ModelTreeVisible { get; set; }
         public bool DesignBasisVisible { get; set; } = true;
         public bool RibbonCollapsed { get; set; }
         public string AcceptedLicenceVersion { get; set; } = "";
@@ -150,5 +171,7 @@ public static class UserPreferences
         public bool ShowStartPage { get; set; } = true;
         public string OpenCourantFolder { get; set; } = "";
         public string GmshExecutable { get; set; } = "";
+        public string LastExportFolder { get; set; } = "";
+        public string LastExportTicks { get; set; } = "";
     }
 }

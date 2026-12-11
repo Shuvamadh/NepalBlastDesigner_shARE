@@ -57,9 +57,11 @@ internal sealed class DesignBasisPanel : UserControl
             Padding = new Padding(9, 0, 0, 0),
             Font = TitleFont,
             ForeColor = UiPalette.Text,
-            BackColor = UiPalette.PanelHeader
+            BackColor = TechnicalChrome.PanelHeaderBar
         };
+        title.ForeColor = UiPalette.MutedText;
 
+        BuildHoleProperties();
         _stack.SizeChanged += (_, _) =>
         {
             foreach (Control group in _stack.Controls)
@@ -70,7 +72,114 @@ internal sealed class DesignBasisPanel : UserControl
         };
         Controls.Add(_stack);
         Controls.Add(_state);
+        Controls.Add(_holeProps);
         Controls.Add(title);
+    }
+
+    // UI-60: selected-hole properties (Property | Value | Unit) above the design-basis cards.
+    private readonly Panel _holeProps = new() { Dock = DockStyle.Top, Height = 10, BackColor = Color.White };
+    private readonly Label _holePropsHeader = TechnicalChrome.CapsHeader("PROPERTIES", "no hole selected");
+    private readonly DataGridView _holeGrid = new();
+
+    private void BuildHoleProperties()
+    {
+        EngineeringGrid.Apply(_holeGrid);
+        _holeGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        _holeGrid.ColumnHeadersVisible = true;
+        _holeGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        _holeGrid.AllowUserToResizeRows = false;
+        _holeGrid.ScrollBars = ScrollBars.Vertical;
+        _holeGrid.Columns.Add("Property", "Property");
+        _holeGrid.Columns.Add("Value", "Value");
+        _holeGrid.Columns.Add("Unit", "Unit");
+        _holeGrid.Columns["Value"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        _holeGrid.Columns["Value"]!.DefaultCellStyle.Font = BoldFont;
+        _holeGrid.Columns["Unit"]!.DefaultCellStyle.ForeColor = UiPalette.MutedText;
+        _holeGrid.Columns["Property"]!.DefaultCellStyle.ForeColor = UiPalette.MutedText;
+        _holeGrid.Resize += (_, _) => FitHoleColumns();
+        _holeProps.Controls.Add(_holeGrid);
+        _holeProps.Controls.Add(_holePropsHeader);
+        _holeGrid.Visible = false;
+        _holeProps.Height = _holePropsHeader.Height;
+        _holeGrid.AccessibleName = "Selected hole properties";
+    }
+
+    /// <summary>Unit and Property fit their widest text (header included); Value takes the rest. Never wider than the
+    /// grid, so there is no horizontal scroll bar (it used to clip the Unit column to "Uni" / "kg/r").</summary>
+    private void FitHoleColumns()
+    {
+        int Widest(int column, Font cellFont)
+        {
+            DataGridViewColumn col = _holeGrid.Columns[column];
+            Font headerFont = _holeGrid.ColumnHeadersDefaultCellStyle.Font ?? _holeGrid.Font;
+            int width = TextRenderer.MeasureText(col.HeaderText, headerFont).Width;
+            foreach (DataGridViewRow row in _holeGrid.Rows)
+                width = Math.Max(width, TextRenderer.MeasureText(row.Cells[column].Value?.ToString() ?? "", cellFont).Width);
+            return width + LogicalToDeviceUnits(14);
+        }
+
+        Font cell = _holeGrid.DefaultCellStyle.Font ?? _holeGrid.Font;
+        int available = _holeGrid.ClientSize.Width - 2;
+        if (_holeGrid.Controls.OfType<VScrollBar>().Any(s => s.Visible)) available -= SystemInformation.VerticalScrollBarWidth;
+        int unit = Widest(2, _holeGrid.Columns["Unit"]!.DefaultCellStyle.Font ?? cell);
+        int property = Widest(0, _holeGrid.Columns["Property"]!.DefaultCellStyle.Font ?? cell);
+        int value = available - unit - property;
+        // A long product name may end in an ellipsis rather than squeeze the labels away.
+        int minValue = Math.Min(Widest(1, _holeGrid.Columns["Value"]!.DefaultCellStyle.Font ?? cell), available * 45 / 100);
+        if (value < minValue) // narrow panel: the label column gives way first, then the value wraps to ellipsis
+        {
+            property = Math.Max(LogicalToDeviceUnits(60), available - unit - minValue);
+            value = Math.Max(LogicalToDeviceUnits(40), available - unit - property);
+        }
+        _holeGrid.Columns["Property"]!.Width = property;
+        _holeGrid.Columns["Unit"]!.Width = unit;
+        _holeGrid.Columns["Value"]!.Width = value;
+    }
+
+    /// <summary>
+    /// UI-60: shows the selected hole (null clears the grid). Only fields that exist on BlastHole / the design input
+    /// are listed; burden and spacing are the production-ring values the layout stored, not recomputed here.
+    /// </summary>
+    public void SetSelectedHole(BlastHole? hole, BlastDesign? design)
+    {
+        _holeGrid.Rows.Clear();
+        if (hole is null)
+        {
+            _holePropsHeader.Text = "PROPERTIES   no hole selected";
+            _holeGrid.Visible = false;
+            _holeProps.Height = _holePropsHeader.Height;
+            return;
+        }
+
+        _holePropsHeader.Text = $"PROPERTIES · {hole.HoleId}";
+        void Row(string property, string value, string unit) => _holeGrid.Rows.Add(property, value, unit);
+        Row("Zone", hole.Group == HoleGroupType.Empty ? "Relief (empty)" : hole.Group.ToString(), "");
+        Row("Collar X", $"{hole.X:0.000}", "m");
+        Row("Collar Y", $"{hole.Y:0.000}", "m");
+        if (hole.RealZ != 0) Row("Collar elevation Z", $"{hole.RealZ:0.000}", "m");
+        Row("Drilled length", $"{hole.Length:0.00}", "m");
+        Row("Diameter", $"{hole.Diameter:0.#}", "mm");
+        Row("Lookout angle", $"{hole.Angle:0.##}", "deg");
+        if (hole.ProductionRingTargetSpacingM > 0) Row("Ring spacing", $"{hole.ProductionRingTargetSpacingM:0.00}", "m");
+        if (hole.ProductionRingIndex >= 0) Row("Ring offset", $"{hole.ProductionRingOffsetM:0.00}", "m");
+        if (!hole.IsEmpty)
+        {
+            Row("Charge", $"{hole.ChargeKg:0.00}", "kg");
+            double charged = hole.BottomChargeLength + hole.ColumnChargeLength;
+            if (charged > 0) Row("Linear charge", $"{hole.ChargeKg / charged:0.00}", "kg/m");
+            Row("Stemming", $"{hole.StemLength:0.00}", "m");
+            string product = design?.Input.ExplosiveSnapshot.ProductName ?? "";
+            if (!string.IsNullOrWhiteSpace(product)) Row("Product", product, "");
+            Row("Delay number", hole.DetonatorLabel.Length > 0 ? $"{hole.DelayNumber} ({hole.DetonatorLabel})" : hole.DelayNumber.ToString(), "");
+            Row("Delay time", $"{hole.DelayTimeMs:0}", "ms");
+        }
+        if (hole.IsManual) Row("Origin", "manual edit", "");
+
+        int rows = Math.Min(_holeGrid.Rows.Count, 11);
+        _holeGrid.Visible = true;
+        _holeProps.Height = _holePropsHeader.Height + _holeGrid.ColumnHeadersHeight + rows * _holeGrid.RowTemplate.Height + 3;
+        FitHoleColumns();
+        _holeGrid.ClearSelection();
     }
 
     /// <summary>UI-46: what still blocks Compute (MainForm.ComputeMissingItems); empty when Compute is possible.</summary>
@@ -104,7 +213,7 @@ internal sealed class DesignBasisPanel : UserControl
             ("Width", $"{input.Width:0.###} m"),
             ("Height", $"{input.Height:0.###} m"),
             ("Advance (m)", $"{input.Advance:0.###}"),
-            ("Area", geometry is null ? "-" : $"{geometry.Area:0.###} m2")
+            ("Area", geometry is null ? "-" : $"{geometry.Area:0.###} m²")
         ], new Dictionary<string, InlineNumberSpec>
         {
             ["Advance (m)"] = new("Advance", input.Advance, 0.1m, 15m, 2, 0.1m)
@@ -113,7 +222,11 @@ internal sealed class DesignBasisPanel : UserControl
         AddGroup("Rock", input.RockMassQualityConfirmed && BlastabilityMapper.HasRockInput(input), RockEditRequested, [
             ("Rock type", input.RockType.ToString()),
             ("Quality class", DoedClass(input)),
-            ("Charge demand", BlastabilityMapper.ResolveChargeDemand(input).BasisText.Replace("Charge demand = ", "")),
+            // Display only: "Medium, from the rock class you chose (class III, DoED Table 6-7 ranges)" -> "Medium - class III (DoED Table 6-7)"
+            // so it fits the two-line value cell; the full basis text stays in the reports and calc note.
+            ("Charge demand", System.Text.RegularExpressions.Regex.Replace(
+                BlastabilityMapper.ResolveChargeDemand(input).BasisText.Replace("Charge demand = ", ""),
+                @", from the rock class you chose \((class [IVX]+), (.+?) ranges\)", " - $1 ($2)")),
             ("Q / RMR", $"{ValueOrDash(input.QValue, "0.###")} / {ValueOrDash(input.RMR, "0")}"),
             ("Rock constant c", $"{ResolveRockConstant(input):0.###}")
         ], notReadyHint: "rock type + Q or RMR class");
@@ -134,7 +247,7 @@ internal sealed class DesignBasisPanel : UserControl
 
         AddGroup("Explosive", input.ExplosiveDetailsConfirmed, ExplosiveEditRequested, [
             ("Product", Blank(input.ExplosiveSnapshot.ProductName)),
-            ("Density", $"{input.ExplosiveSnapshot.Density:0.#} kg/m3"),
+            ("Density", $"{input.ExplosiveSnapshot.Density:0.#} kg/m³"),
             ("Cartridge dia", $"{input.ExplosiveSnapshot.CartridgeDiameter:0.#} mm"),
             ("RWS", $"{input.ExplosiveSnapshot.RWS:0.#} %")
         ], notReadyHint: "product + datasheet values");
@@ -157,7 +270,8 @@ internal sealed class DesignBasisPanel : UserControl
                 ("Holes", design.TotalHoles.ToString()),
                 ("Drilling", $"{design.TotalDrillingMetres:0.0} m"),
                 ("Explosive", $"{design.TotalExplosiveKg:0.0} kg"),
-                ("Specific charge", $"{design.SpecificCharge:0.###} kg/m3"),
+                ("Specific charge", $"{design.SpecificCharge:0.###} kg/m³"),
+                .. SpecificChargeTargetRow(design),
                 ("Max kg/delay", $"{design.MaxChargePerDelayActual:0.##} kg"),
                 ("PPV", $"{design.PpvEstimate:0.##} mm/s"),
                 ("Cut / Empty", $"{counts.GetValueOrDefault(HoleGroupType.Cut)} / {counts.GetValueOrDefault(HoleGroupType.Empty)}"),
@@ -193,6 +307,15 @@ internal sealed class DesignBasisPanel : UserControl
             _state.ForeColor = design is null ? UiPalette.MutedText : stale ? UiPalette.Stale : UiPalette.Ok;
         }
         ShowPendingGroups();
+    }
+
+    /// <summary>UI-60: the engine's primary specific-charge target (a MethodTrace entry), shown beside the computed value; none = no row.</summary>
+    private static IEnumerable<(string Label, string Value)> SpecificChargeTargetRow(BlastDesign design)
+    {
+        DesignTraceEntry? target = design.MethodTrace.FirstOrDefault(t => t.Item.StartsWith("Specific charge target (primary", StringComparison.Ordinal));
+        if (target is null) yield break;
+        string basis = target.Item.Contains("NTNU", StringComparison.Ordinal) ? "NTNU envelope" : target.Item.Contains("V-cut", StringComparison.Ordinal) ? "V-cut anchor" : "";
+        yield return ("  Target", $"{target.Value:0.##} {target.Unit}" + (basis.Length > 0 ? $" ({basis})" : ""));
     }
 
     private static readonly string[] StepOrder = ["Project", "Section", "Rock", "Drilling", "Explosive", "Firing"];

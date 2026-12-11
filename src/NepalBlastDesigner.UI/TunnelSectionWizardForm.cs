@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Core.Geometry;
 using NepalBlastDesigner.Engine.Geometry;
@@ -9,12 +9,24 @@ public sealed class TunnelSectionWizardForm : Form
 {
     private readonly DataGridView _properties = new() { Dock = DockStyle.Top, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false };
     private readonly TextBox _note = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BackColor = Color.FromArgb(248, 248, 248) };
-    private readonly Label _validation = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6), BackColor = Color.FromArgb(255, 248, 248), ForeColor = Color.FromArgb(170, 0, 0) };
-    private readonly TunnelSectionPreviewControl _preview = new() { Dock = DockStyle.Fill };
+    // A compact status line (green tick + OK, or the red message); its row only grows while there is a message to show.
+    private readonly Label _validation = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 6, 0), UseMnemonic = false };
+    private TableLayoutPanel? _inputsColumn;
+    private TableLayoutPanel? _rootLayout;
+    private GroupBox? _derivedBox, _noteBox, _shapesBox;
+    private bool _sizing;
+    private readonly SectionPreviewControl _preview = new() { Dock = DockStyle.Fill };
+    // UI-62: read-only Derived grid (Parameter | Value | Unit | Basis), refreshed by UpdatePreview.
+    private readonly TableLayoutPanel _derived = new() { Dock = DockStyle.Top, ColumnCount = 4, RowCount = 4, BackColor = Color.White, CellBorderStyle = TableLayoutPanelCellBorderStyle.Single };
+    private readonly List<Label[]> _derivedTexts = [];
+    private readonly Label[] _derivedHeads = new Label[4];
+    private readonly Label _derivedArea = DerivedCell(), _derivedPerimeter = DerivedCell(), _derivedVolume = DerivedCell();
     private readonly NumericUpDown _advance = new() { DecimalPlaces = 2, Minimum = 0.1m, Maximum = 10m, Increment = 0.1m };
     private readonly ComboBox _contourQuality = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Label _areaPerimeter = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
-    private readonly FlowLayoutPanel _thumbStrip = new() { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = true, Padding = new Padding(4) };
+    // Five shapes always fit the strip, so it never scrolls; tile size comes from the font and DPI (LayoutSizes).
+    private readonly FlowLayoutPanel _thumbStrip = new() { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false, Padding = new Padding(4) };
+    private Size _thumbSize = new(84, 56);
     private readonly Dictionary<string, Button> _shapeButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SectionTemplate> _templates;
     private SectionTemplate _selected;
@@ -30,9 +42,9 @@ public sealed class TunnelSectionWizardForm : Form
         _selected = _templates.Values.First();
 
         Text = "Define Tunnel Section";
-        Width = 980;
-        Height = 680;
-        MinimumSize = new Size(880, 600);
+        Width = 1000;
+        Height = 760;
+        MinimumSize = new Size(900, 660);
         StartPosition = FormStartPosition.CenterParent;
 
         Build();
@@ -54,21 +66,26 @@ public sealed class TunnelSectionWizardForm : Form
             Padding = new Padding(6),
             BackColor = SystemColors.Control
         };
+        // One Percent column: without a style the single column is AutoSize and grows with its widest child, which pushed
+        // the right-hand grids and the Cancel button past the dialog edge at 150 %.
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 116)); // fits 96px thumbnails + margins
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         Controls.Add(root);
 
         GroupBox shapes = new() { Text = "Tunnel Shape", Dock = DockStyle.Fill };
+        _shapesBox = shapes;
+        _rootLayout = root;
         BuildThumbnails();
         shapes.Controls.Add(_thumbStrip);
         root.Controls.Add(shapes, 0, 0);
 
         TableLayoutPanel middle = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
 
-        GroupBox preview = new() { Text = "Preview", Dock = DockStyle.Fill };
+        GroupBox preview = new() { Text = "Preview (dimensions in mm)", Dock = DockStyle.Fill };
         preview.Controls.Add(_preview);
         middle.Controls.Add(preview, 0, 0);
 
@@ -77,32 +94,36 @@ public sealed class TunnelSectionWizardForm : Form
         // AutoSize measurement) got ~0px of client area and every per-shape dimension field was
         // invisible. Explicit Percent/AutoSize rows inside a non-AutoSize GroupBox give the grid
         // real, resizable space regardless of how many properties a shape has.
-        TableLayoutPanel inputsColumn = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        TableLayoutPanel inputsColumn = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        _inputsColumn = inputsColumn;
+        inputsColumn.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         inputsColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        inputsColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         inputsColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
         inputsColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        GroupBox propertyBox = new() { Text = "Dimensions (per shape)", Dock = DockStyle.Fill, AutoSize = false };
+        GroupBox propertyBox = new() { Text = "Section parameters", Dock = DockStyle.Fill, AutoSize = false };
         TableLayoutPanel propertyLayout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        propertyLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         propertyLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         propertyLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         ConfigurePropertyGrid();
         _properties.Dock = DockStyle.Fill;
-        TableLayoutPanel commonFields = new() { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, Padding = new Padding(8, 6, 8, 2) };
-        commonFields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180)); // fits "Contour quality (record only)"
-        commonFields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddCommonRow(commonFields, "Advance [m]", _advance, "Advance");
+        // UI-62: the common fields (advance, contour quality) are rows of the same grid; the two editors below only
+        // hold the values (they are never shown) so the existing clamping and enum handling stay unchanged.
         _contourQuality.Items.AddRange(Enum.GetNames<ContourQualityTarget>());
-        AddCommonRow(commonFields, "Contour quality", _contourQuality, "ContourQualityTargetSetting");
         propertyLayout.Controls.Add(_properties, 0, 0);
-        propertyLayout.Controls.Add(commonFields, 0, 1);
         propertyBox.Controls.Add(propertyLayout);
         inputsColumn.Controls.Add(propertyBox, 0, 0);
-        GroupBox validationBox = new() { Text = "Validation", Dock = DockStyle.Fill };
-        validationBox.Controls.Add(_validation);
-        inputsColumn.Controls.Add(validationBox, 0, 1);
+        GroupBox derivedBox = new() { Text = "Derived (read only)", Dock = DockStyle.Fill };
+        BuildDerivedGrid();
+        derivedBox.Controls.Add(_derived);
+        inputsColumn.Controls.Add(derivedBox, 0, 1);
+        _derivedBox = derivedBox;
+        inputsColumn.Controls.Add(_validation, 0, 2);
         GroupBox noteBox = new() { Text = "Note", Dock = DockStyle.Fill };
+        _noteBox = noteBox;
         noteBox.Controls.Add(_note);
-        inputsColumn.Controls.Add(noteBox, 0, 2);
+        inputsColumn.Controls.Add(noteBox, 0, 3);
         middle.Controls.Add(inputsColumn, 1, 0);
         root.Controls.Add(middle, 0, 1);
 
@@ -121,24 +142,158 @@ public sealed class TunnelSectionWizardForm : Form
 
         AcceptButton = ok;
         CancelButton = cancel;
+        Load += (_, _) => LayoutSizes();
+        DpiChanged += (_, _) => BeginInvoke(LayoutSizes);
+        noteBox.SizeChanged += (_, _) => LayoutSizes();
         EngineeringDialogStyle.Apply(this, "Define tunnel section",
             "Choose a standard section and edit dimensions in metres. Coordinates are local to the face insertion point (0,0); project-grid coordinates remain separate.", ok);
     }
 
-    private static void AddCommonRow(TableLayoutPanel table, string label, Control editor, string guideKey)
+    private static Label DerivedCell() => new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
+
+    private void BuildDerivedGrid()
     {
-        int row = table.RowCount++;
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        // UI-33: keep the short caption (narrow column) but say when the value is record only,
-        // and give the full guide text as a tooltip.
-        InputGuideEntry? guide = DesignInputGuide.Find(guideKey);
-        string text = guide?.Use == InputUse.RecordOnly ? label + " (record only)" : label;
-        Label caption = new() { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-        table.Controls.Add(caption, 0, row);
-        editor.Dock = DockStyle.Fill;
-        table.Controls.Add(editor, 1, row);
-        if (guide is not null) EngineeringDialogStyle.AttachGuide(caption, editor, guide);
+        for (int c = 0; c < 3; c++) _derived.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+        _derived.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int r = 0; r < 4; r++) _derived.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        string[] heads = ["Derived", "Value", "Unit", "Basis"];
+        for (int c = 0; c < 4; c++)
+        {
+            _derivedHeads[c] = new Label { Text = heads[c], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), BackColor = Color.FromArgb(238, 241, 244), Margin = Padding.Empty, UseMnemonic = false };
+            _derived.Controls.Add(_derivedHeads[c], c, 0);
+        }
+        (string Name, Label Value, string Unit, string Basis)[] rows =
+        [
+            ("Face area", _derivedArea, "m\u00B2", "Face outline area (same value as the footer)"),
+            ("Perimeter", _derivedPerimeter, "m", "Face outline length (same value as the footer)"),
+            ("Excavated volume per round", _derivedVolume, "m\u00B3", "Face area x advance (theoretical, no overbreak)")
+        ];
+        ToolTip tip = new();
+        for (int r = 0; r < rows.Length; r++)
+        {
+            Label name = new() { Text = rows[r].Name, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty, UseMnemonic = false };
+            rows[r].Value.Margin = Padding.Empty;
+            Label unit = new() { Text = rows[r].Unit, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = UiPalette.MutedText, Margin = Padding.Empty, UseMnemonic = false };
+            Label basis = new() { Text = rows[r].Basis, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = UiPalette.MutedText, AutoEllipsis = true, Margin = Padding.Empty, UseMnemonic = false };
+            tip.SetToolTip(basis, rows[r].Basis);
+            _derived.Controls.Add(name, 0, r + 1);
+            _derived.Controls.Add(rows[r].Value, 1, r + 1);
+            _derived.Controls.Add(unit, 2, r + 1);
+            _derived.Controls.Add(basis, 3, r + 1);
+            _derivedTexts.Add([name, rows[r].Value, unit, basis]);
+        }
     }
+
+    private int Px(int logical) => (int)Math.Ceiling(logical * DeviceDpi / 96f);
+
+    /// <summary>
+    /// Sizes everything that depends on the font or DPI from the real font height (never from 96-dpi constants, which
+    /// is what clipped the shape names, the Derived rows and the Note at 150 %): shape tiles, the Derived grid, the
+    /// one-line validation status and the Note box. Runs on Load, on a DPI change and when the Note box is resized.
+    /// </summary>
+    private void LayoutSizes()
+    {
+        if (_sizing || _rootLayout is null || _inputsColumn is null || _shapesBox is null || _derivedBox is null || _noteBox is null) return;
+        _sizing = true;
+        try
+        {
+            int fh = Font.Height;
+            int groupChrome = fh + Px(12); // group-box caption + bottom edge
+
+            // Shape tiles: sketch above the name; tile wide enough for the longest name.
+            using (Font tileFont = new("Segoe UI", 8.25f))
+            {
+                int widest = _shapeButtons.Keys.Max(n => TextRenderer.MeasureText(n, tileFont).Width);
+                int sketchH = Px(48);
+                _thumbSize = new Size(Px(84), sketchH);
+                int tileW = Math.Max(Px(100), Math.Max(widest, _thumbSize.Width) + Px(20));
+                int tileH = sketchH + TextRenderer.MeasureText("Ag", tileFont).Height + Px(16);
+                foreach ((string name, Button button) in _shapeButtons)
+                {
+                    button.Font = tileFont;
+                    button.Size = new Size(tileW, tileH);
+                    button.Image = RenderShapeThumbnail(_templates[name], name == _selectedName ? _thumbSize : _thumbSize);
+                    button.TextAlign = ContentAlignment.BottomCenter;
+                    button.ImageAlign = ContentAlignment.TopCenter;
+                }
+                Padding margin = _shapeButtons.Values.First().Margin;
+                _thumbStrip.Padding = new Padding(Px(4));
+                int strip = tileH + margin.Vertical + _thumbStrip.Padding.Vertical;
+                _rootLayout.RowStyles[0].SizeType = SizeType.Absolute;
+                _rootLayout.RowStyles[0].Height = strip + groupChrome + Px(4);
+            }
+
+            // Derived grid: explicit rows and text-sized columns.
+            int rowH = fh + Px(8);
+            for (int r = 0; r < 4; r++) _derived.RowStyles[r].Height = rowH;
+            int pad = Px(16);
+            _derived.ColumnStyles[0].Width = Math.Max(_derivedTexts.Max(t => TextRenderer.MeasureText(t[0].Text, Font).Width), TextRenderer.MeasureText("Derived", _derivedHeads[0].Font).Width) + pad;
+            _derived.ColumnStyles[1].Width = TextRenderer.MeasureText("0000.000", _derivedArea.Font).Width + pad;
+            _derived.ColumnStyles[2].Width = Math.Max(TextRenderer.MeasureText("m\u00B3", Font).Width, TextRenderer.MeasureText("Unit", _derivedHeads[2].Font).Width) + pad;
+            _derived.Height = 4 * rowH + 5 + _derived.Padding.Vertical;
+            _inputsColumn.RowStyles[1].SizeType = SizeType.Absolute;
+            _inputsColumn.RowStyles[1].Height = _derived.Height + groupChrome + Px(8);
+
+            // Note box: tall enough for the longest note at the current width.
+            int noteWidth = Math.Max(Px(200), _noteBox.ClientSize.Width - Px(24));
+            int noteText = _templates.Values.Max(t => TextRenderer.MeasureText(t.Note, Font, new Size(noteWidth, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height);
+            _inputsColumn.RowStyles[3].SizeType = SizeType.Absolute;
+            _inputsColumn.RowStyles[3].Height = noteText + groupChrome + Px(12);
+            SizeValidationRow();
+        }
+        finally { _sizing = false; }
+    }
+
+    /// <summary>One line while OK; grows to fit the message (wrapped at the column width) when there is one.</summary>
+    private void SizeValidationRow()
+    {
+        if (_inputsColumn is null) return;
+        int oneLine = Font.Height + Px(10);
+        int wanted = oneLine;
+        if (_validationIsError)
+        {
+            int width = Math.Max(Px(200), _inputsColumn.ClientSize.Width - _validation.Padding.Horizontal - Px(8));
+            Size measured = TextRenderer.MeasureText(_validation.Text, _validation.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            wanted = Math.Max(oneLine, measured.Height + Px(10));
+        }
+        _inputsColumn.RowStyles[2].SizeType = SizeType.Absolute;
+        _inputsColumn.RowStyles[2].Height = wanted;
+    }
+
+    private bool _validationIsError;
+
+    private void SetValidation(string? error)
+    {
+        _validationIsError = !string.IsNullOrEmpty(error);
+        if (_validationIsError)
+        {
+            _validation.ForeColor = Color.FromArgb(170, 0, 0);
+            _validation.BackColor = Color.FromArgb(255, 238, 238);
+            _validation.Text = "\u2715  " + error;
+        }
+        else
+        {
+            _validation.ForeColor = UiPalette.Ok;
+            _validation.BackColor = Color.FromArgb(240, 249, 242);
+            _validation.Text = "\u2713  OK";
+        }
+        SizeValidationRow();
+    }
+
+    /// <summary>Guide key (DesignInput property name) for a wizard property, or null when the guide has no entry.</summary>
+    private static string? GuideKeyFor(string propertyName) => propertyName switch
+    {
+        "Radius" or "Crown Radius" => "ArchRadius",
+        "Sidewall Radius" => "SidewallRadius",
+        "Width" or "Invert Width" => "Width",
+        "Overall Height to Corners" or "Height to Corners" or "Overall Height to Invert Corners" => "Height",
+        "Invert Dish" => "InvertDish",
+        "Flat Invert" => "FlatInvert",
+        _ => null
+    };
+
+    private static string RangeOf(InputGuideEntry? guide) =>
+        guide is { TypicalMin: double min, TypicalMax: double max } ? $"{min.ToString("0.###", CultureInfo.InvariantCulture)} to {max.ToString("0.###", CultureInfo.InvariantCulture)}" : "";
 
     private void BuildThumbnails()
     {
@@ -147,10 +302,10 @@ public sealed class TunnelSectionWizardForm : Form
             // S9 (a): thumbnails were 84x82 with a 64x44 sketch, below the V6 spec's >=96px ask.
             Button button = new()
             {
-                Width = 96, Height = 96, Margin = new Padding(3),
+                Width = 110, Height = 96, Margin = new Padding(3),
                 TextAlign = ContentAlignment.BottomCenter, ImageAlign = ContentAlignment.TopCenter,
-                Text = name, Font = new Font("Segoe UI", 7.5f), FlatStyle = FlatStyle.Flat,
-                Image = RenderShapeThumbnail(template, new Size(84, 56)), Tag = name
+                Text = name, Font = new Font("Segoe UI", 8.25f), FlatStyle = FlatStyle.Flat, UseMnemonic = false,
+                Image = RenderShapeThumbnail(template, _thumbSize), Tag = name
             };
             button.FlatAppearance.BorderSize = 1;
             button.FlatAppearance.BorderColor = Color.FromArgb(190, 200, 210);
@@ -189,8 +344,13 @@ public sealed class TunnelSectionWizardForm : Form
 
     private void ConfigurePropertyGrid()
     {
-        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Property", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 62 });
-        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 38 });
+        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Parameter", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 42 });
+        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 20 });
+        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Unit", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 8 });
+        _properties.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Typical range", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 30 });
+        _properties.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        _properties.Columns[2].DefaultCellStyle.ForeColor = UiPalette.MutedText;
+        _properties.Columns[3].DefaultCellStyle.ForeColor = UiPalette.MutedText;
         _properties.DataError += (_, _) => { };
         _properties.CellEndEdit += (_, _) => ReadGridToTemplate();
         _properties.CellValueChanged += (_, _) => ReadGridToTemplate();
@@ -231,17 +391,47 @@ public sealed class TunnelSectionWizardForm : Form
 
     private void FillGrid(SectionTemplate template)
     {
+        _updatingGrid = true;
         _properties.Rows.Clear();
         foreach (SectionProperty property in template.Properties)
         {
-            int rowIndex = _properties.Rows.Add(property.Name, property.IsBoolean ? property.Value >= 0.5 : property.Value.ToString("0.###", CultureInfo.InvariantCulture));
+            InputGuideEntry? guide = DesignInputGuide.Find(GuideKeyFor(property.Name));
+            int rowIndex = _properties.Rows.Add(property.Name, property.IsBoolean ? property.Value >= 0.5 : property.Value.ToString("0.###", CultureInfo.InvariantCulture),
+                property.IsBoolean ? "" : "m", RangeOf(guide));
             if (property.IsBoolean)
             {
                 _properties.Rows[rowIndex].Cells[1] = new DataGridViewCheckBoxCell { Value = property.Value >= 0.5 };
             }
+            StyleRow(_properties.Rows[rowIndex], editable: true);
         }
+        // Common fields, same grid: round advance (m) and contour quality (record only).
+        InputGuideEntry? advanceGuide = DesignInputGuide.Find("Advance");
+        int advanceRow = _properties.Rows.Add("Advance (drilled depth)", _advance.Value.ToString("0.##", CultureInfo.InvariantCulture), "m", RangeOf(advanceGuide));
+        _properties.Rows[advanceRow].Tag = "Advance";
+        StyleRow(_properties.Rows[advanceRow], editable: true);
+        InputGuideEntry? contourGuide = DesignInputGuide.Find("ContourQualityTargetSetting");
+        int contourRow = _properties.Rows.Add(contourGuide?.Use == InputUse.RecordOnly ? "Contour quality (record only)" : "Contour quality", "", "", "");
+        DataGridViewComboBoxCell contourCell = new() { FlatStyle = FlatStyle.Flat };
+        contourCell.Items.AddRange(Enum.GetNames<ContourQualityTarget>());
+        _properties.Rows[contourRow].Cells[1] = contourCell;
+        _properties.Rows[contourRow].Cells[1].Value = _contourQuality.SelectedItem as string ?? nameof(ContourQualityTarget.Normal);
+        _properties.Rows[contourRow].Tag = "Contour";
+        StyleRow(_properties.Rows[contourRow], editable: true);
+        _updatingGrid = false;
         _note.Text = template.Note;
         ApplyFlatInvertState();
+    }
+
+    /// <summary>Explicit per-cell colours so they never depend on row/alternating-row inheritance: parameter and editable
+    /// values in the text colour, read-only values and the Unit / Typical range columns in grey.</summary>
+    private static void StyleRow(DataGridViewRow row, bool editable)
+    {
+        row.DefaultCellStyle.ForeColor = Color.Empty;
+        row.Cells[0].Style.ForeColor = UiPalette.Text;
+        row.Cells[1].Style.ForeColor = editable ? UiPalette.Text : UiPalette.MutedText;
+        row.Cells[1].Style.BackColor = editable ? Color.White : Color.FromArgb(240, 242, 244);
+        row.Cells[2].Style.ForeColor = UiPalette.MutedText;
+        row.Cells[3].Style.ForeColor = UiPalette.MutedText;
     }
 
     private void ReadGridToTemplate()
@@ -260,8 +450,22 @@ public sealed class TunnelSectionWizardForm : Form
                 _selected.Properties[i].Value = parsed;
             }
         }
+        ReadCommonRows();
         ApplyFlatInvertState();
         UpdatePreview();
+    }
+
+    /// <summary>Copies the advance and contour-quality grid rows into the value holders (advance clamped to its limits, as before).</summary>
+    private void ReadCommonRows()
+    {
+        foreach (DataGridViewRow row in _properties.Rows)
+        {
+            if (row.Tag as string == "Advance"
+                && double.TryParse(Convert.ToString(row.Cells[1].Value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out double advance))
+                _advance.Value = (decimal)Math.Clamp(advance, (double)_advance.Minimum, (double)_advance.Maximum);
+            else if (row.Tag as string == "Contour" && row.Cells[1].Value is string name && _contourQuality.Items.Contains(name))
+                _contourQuality.SelectedItem = name;
+        }
     }
 
     private void UpdatePreview()
@@ -271,20 +475,24 @@ public sealed class TunnelSectionWizardForm : Form
         if (validationMessages.Count > 0)
         {
             _areaPerimeter.Text = "Area: -   Perimeter: -";
-            _validation.ForeColor = Color.FromArgb(170, 0, 0);
-            _validation.BackColor = Color.FromArgb(255, 238, 238);
-            _validation.Text = "Invalid Parameter Combination: " + string.Join(" ", validationMessages);
-            _preview.LoadTemplate(null);
+            SetValidation("Invalid parameter combination: " + string.Join(" ", validationMessages));
+            _preview.LoadSection(null, 0, null, null, 0);
+            _derivedArea.Text = _derivedPerimeter.Text = _derivedVolume.Text = "-";
             return;
         }
 
         (double area, double perimeter) = SectionMetrics(_selected);
-        _areaPerimeter.Text = $"Area: {area:0.###} m2      Perimeter: {perimeter:0.###} m";
-        _validation.ForeColor = Color.FromArgb(35, 105, 55);
-        _validation.BackColor = Color.FromArgb(246, 255, 248);
-        _validation.Text = "OK";
-        _preview.LoadTemplate(_selected);
-        if (_shapeButtons.TryGetValue(_selectedName, out Button? thumb)) thumb.Image = RenderShapeThumbnail(_selected, new Size(64, 44));
+        _areaPerimeter.Text = $"Area: {area:0.###} m\u00B2      Perimeter: {perimeter:0.###} m";
+        SetValidation(null);
+        _derivedArea.Text = area.ToString("0.###", CultureInfo.InvariantCulture);
+        _derivedPerimeter.Text = perimeter.ToString("0.###", CultureInfo.InvariantCulture);
+        _derivedVolume.Text = (area * (double)_advance.Value).ToString("0.###", CultureInfo.InvariantCulture);
+        TunnelSectionProfile profile = BuildProfile(_selected);
+        double crown = _selected.Value("Crown Radius", _selected.Value("Radius", 0));
+        double? spring = profile.Parameters.TryGetValue("SpringlineY", out double sy) ? sy : crown > 0 ? profile.SampledBoundary.Max(p => p.Y) - crown : null;
+        double? wallBottom = profile.Parameters.TryGetValue("InvertCornerY", out double iy) ? iy : null;
+        _preview.LoadSection(profile.SampledBoundary.Select(p => new PointF((float)p.X, (float)p.Y)).ToList(), crown, spring, wallBottom, Result.OverbreakAllowance);
+        if (_shapeButtons.TryGetValue(_selectedName, out Button? thumb)) thumb.Image = RenderShapeThumbnail(_selected, _thumbSize);
     }
 
     private void ApplyFlatInvertState()
@@ -305,14 +513,12 @@ public sealed class TunnelSectionWizardForm : Form
                         property.Value = 0;
                         row.Cells[1].Value = "0";
                         row.Cells[1].ReadOnly = true;
-                        row.DefaultCellStyle.BackColor = Color.FromArgb(235, 235, 235);
-                        row.DefaultCellStyle.ForeColor = Color.FromArgb(105, 105, 105);
+                        StyleRow(row, editable: false);
                     }
                     else
                     {
                         row.Cells[1].ReadOnly = false;
-                        row.DefaultCellStyle.BackColor = Color.White;
-                        row.DefaultCellStyle.ForeColor = Color.Black;
+                        StyleRow(row, editable: true);
                     }
                 }
             }
@@ -564,95 +770,6 @@ public sealed class TunnelSectionWizardForm : Form
         ContourQualityTargetSetting = source.ContourQualityTargetSetting,
         OverbreakAllowance = source.OverbreakAllowance
     };
-
-    private sealed class TunnelSectionPreviewControl : Control
-    {
-        private SectionTemplate? _template;
-
-        public TunnelSectionPreviewControl()
-        {
-            DoubleBuffered = true;
-            BackColor = Color.White;
-        }
-
-        public void LoadTemplate(SectionTemplate? template)
-        {
-            _template = template;
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            DrawGrid(e.Graphics);
-            if (_template is null) return;
-
-            List<PointF> points = BuildPoints(_template);
-            if (points.Count < 2) return;
-            RectangleF bounds = BoundsOf(points);
-            float scale = Math.Min((Width - 70) / Math.Max(1, bounds.Width), (Height - 70) / Math.Max(1, bounds.Height));
-            float cx = Width / 2f;
-            float cy = Height / 2f;
-            float centerX = bounds.Left + bounds.Width / 2f;
-            float centerY = bounds.Top + bounds.Height / 2f;
-            PointF Map(PointF p) => new(cx + (p.X - centerX) * scale, cy - (p.Y - centerY) * scale);
-            using Pen section = new(Color.Red, 2);
-            PointF[] mapped = points.Select(Map).ToArray();
-            e.Graphics.DrawPolygon(section, mapped);
-            DrawDimensions(e.Graphics, _template, bounds, scale, cx, cy);
-        }
-
-        private void DrawGrid(Graphics g)
-        {
-            using Pen minor = new(Color.FromArgb(210, 225, 246)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot };
-            using Pen axis = new(Color.Black, 1);
-            for (int x = Width / 2; x < Width; x += 86) g.DrawLine(minor, x, 0, x, Height);
-            for (int x = Width / 2; x >= 0; x -= 86) g.DrawLine(minor, x, 0, x, Height);
-            for (int y = Height / 2; y < Height; y += 86) g.DrawLine(minor, 0, y, Width, y);
-            for (int y = Height / 2; y >= 0; y -= 86) g.DrawLine(minor, 0, y, Width, y);
-            g.DrawLine(axis, Width / 2, 0, Width / 2, Height);
-            g.DrawLine(axis, 0, Height / 2, Width, Height / 2);
-            TextRenderer.DrawText(g, "0", Font, new Point(Width / 2 + 4, Height / 2 + 4), Color.Black);
-        }
-
-        private static List<PointF> BuildPoints(SectionTemplate template)
-        {
-            TunnelSectionProfile profile = BuildProfile(template);
-            return profile.SampledBoundary.Select(p => new PointF((float)p.X, (float)p.Y)).ToList();
-        }
-
-        private static RectangleF BoundsOf(IReadOnlyCollection<PointF> points)
-        {
-            float minX = points.Min(p => p.X);
-            float maxX = points.Max(p => p.X);
-            float minY = points.Min(p => p.Y);
-            float maxY = points.Max(p => p.Y);
-            return new RectangleF(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY));
-        }
-
-        private void DrawDimensions(Graphics g, SectionTemplate template, RectangleF bounds, float scale, float cx, float cy)
-        {
-            double width = template.Value("Width", template.Value("Invert Width", bounds.Width));
-            double height = template.Value("Overall Height to Corners", template.Value("Height to Corners", template.Value("Overall Height to Invert Corners", bounds.Height)));
-            string widthText = $"W {width:0.##} m";
-            string heightText = $"H {height:0.##} m";
-
-            // S9 (a) fix (2026-08-23): the profile outline is drawn Y-up in world space but
-            // mapped to screen Y-down, so the screen-bottom edge corresponds to bounds.Top (the
-            // minimum world Y) and vice-versa. Real ISO dimension chains replace the old floating
-            // "W ..." / "H ..." strings that sat on top of the axis lines.
-            float centerX = bounds.Left + bounds.Width / 2f;
-            float centerY = bounds.Top + bounds.Height / 2f;
-            float left = cx + (bounds.Left - centerX) * scale;
-            float right = cx + (bounds.Right - centerX) * scale;
-            float screenBottom = cy - (bounds.Top - centerY) * scale;
-            float screenTop = cy - (bounds.Bottom - centerY) * scale;
-
-            DimensionRenderer.DrawLinear(g, new PointF(left, screenBottom), new PointF(right, screenBottom), 18f, widthText, Font);
-            DimensionRenderer.DrawLinear(g, new PointF(left, screenTop), new PointF(left, screenBottom), 20f, heightText, Font);
-        }
-    }
 
     private sealed record SectionTemplate(string Name, GeometryType GeometryType, string Note, List<SectionProperty> Properties)
     {

@@ -16,6 +16,17 @@ internal static class ExportService
         return true;
     }
 
+    /// <summary>Opens a folder in the file explorer. Never throws; a folder that is gone is ignored.</summary>
+    public static void OpenFolder(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = folder, UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { CrashLog.Write(ex); }
+    }
+
     public static bool TryPickOpenPath(IWin32Window owner, string filter, out string path)
     {
         using OpenFileDialog dialog = new() { Filter = filter };
