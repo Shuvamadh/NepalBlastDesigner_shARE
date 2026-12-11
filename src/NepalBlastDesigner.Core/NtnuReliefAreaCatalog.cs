@@ -107,6 +107,19 @@ public static class NtnuReliefAreaCatalog
         };
     }
 
+    /// <summary>Drilled-length range (m) over which the curve(s) read for this blastability were plotted (Medium: both curves).
+    /// Used to redraw Fig. 3.7 in reports; same range test as <see cref="IsInPlottedRange"/>.</summary>
+    public static (double Min, double Max) PlottedLengthRangeM(SprBlastability spr, double holeDiameterMm = 48.0)
+    {
+        (Curve poor, Curve good) = Curves(holeDiameterMm);
+        return spr switch
+        {
+            SprBlastability.Poor => (poor.PlottedMin, poor.PlottedMax),
+            SprBlastability.Good => (good.PlottedMin, good.PlottedMax),
+            _ => (Math.Max(poor.PlottedMin, good.PlottedMin), Math.Min(poor.PlottedMax, good.PlottedMax))
+        };
+    }
+
     /// <summary>The large-hole diameters that Fig. 3.7 gives a count column for.</summary>
     public static IReadOnlyList<double> LargeHoleDiametersMm { get; } = [76.0, 102.0, 127.0];
 

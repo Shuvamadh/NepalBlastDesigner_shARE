@@ -42,11 +42,12 @@ internal sealed class AboutDialog : Form
             Text = VersionText, ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None, BackColor = BackColor,
             Dock = DockStyle.Fill, Height = Font.Height * 4 + 6, TabStop = false
         }, 0, 1);
-        layout.Controls.Add(new TextBox
+        TextBox licenceBox = new()
         {
             Text = $"DISCLAIMER{Environment.NewLine}{Environment.NewLine}{Branding.DisclaimerText}{Environment.NewLine}{Environment.NewLine}{LicenceText}",
-            ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 8)
-        }, 0, 2);
+            ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 8), TabStop = false
+        };
+        layout.Controls.Add(licenceBox, 0, 2);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
         Button ok = new() { Text = mustAccept ? "Start" : "Close", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.OK };
@@ -71,6 +72,20 @@ internal sealed class AboutDialog : Form
         }
         AcceptButton = ok;
         layout.Controls.Add(buttons, 0, 4);
+
+        // A read-only TextBox takes focus first and selects all of its text; start on a button
+        // (or the agree box) instead and clear any selection.
+        Control initial = _agree ?? (Control)ok;
+        ActiveControl = initial;
+        Shown += (_, _) =>
+        {
+            licenceBox.SelectionStart = 0;
+            licenceBox.SelectionLength = 0;
+            initial.Focus();
+        };
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 
     internal static string VersionText =>
@@ -104,7 +119,7 @@ internal sealed class AboutDialog : Form
 
     private static Icon ReadIcon()
     {
-        using Stream stream = Resource("RoundCAD.ico");
+        using Stream stream = Resource("TUNDRA.ico");
         return new Icon(stream);
     }
 }

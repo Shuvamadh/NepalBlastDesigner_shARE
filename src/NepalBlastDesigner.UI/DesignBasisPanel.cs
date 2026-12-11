@@ -62,7 +62,11 @@ internal sealed class DesignBasisPanel : UserControl
 
         _stack.SizeChanged += (_, _) =>
         {
-            foreach (Control group in _stack.Controls) group.Width = GroupWidth;
+            foreach (Control group in _stack.Controls)
+            {
+                group.Width = GroupWidth;
+                if (_relayouts.TryGetValue(group, out Action? relayout)) relayout(); // UI-58: re-wrap values for the new width
+            }
         };
         Controls.Add(_stack);
         Controls.Add(_state);
@@ -231,11 +235,13 @@ internal sealed class DesignBasisPanel : UserControl
             foreach (GroupSpec group in _pending)
                 foreach ((string label, string value) in group.Rows)
                     UpdateCell(_cells[(group.Title, label)], value, group.Editable?.GetValueOrDefault(label));
+            foreach (Action relayout in _relayouts.Values) relayout(); // UI-58: a changed value may need a different number of lines
             return;
         }
 
         _layout = layout;
         _cells.Clear();
+        _relayouts.Clear();
         Control[] old = _stack.Controls.Cast<Control>().ToArray();
         _stack.SuspendLayout();
         _stack.Controls.Clear();
@@ -266,6 +272,7 @@ internal sealed class DesignBasisPanel : UserControl
 
     private readonly List<GroupSpec> _pending = [];
     private readonly Dictionary<(string Group, string Label), Control> _cells = [];
+    private readonly Dictionary<Control, Action> _relayouts = []; // UI-58: group panel -> re-measure label column and row heights
     private string? _layout;
     private bool _updating;
 
@@ -305,9 +312,12 @@ internal sealed class DesignBasisPanel : UserControl
         };
         // UI-29: the label column sizes to its longest label ("Rock constant c", "Quality
         // class") instead of a fixed 39%, which cut them to "Rock cons..." / "Quality cl...".
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        // UI-58: label column = measured width of the longest label (own font, runtime, DPI-aware); the value column
+        // takes the rest and wraps onto a second line instead of an ellipsis (see Relayout below).
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 10));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+        List<Control> valueCells = [];
         foreach ((string label, string value) in rows)
         {
             int row = layout.RowCount++;
@@ -317,7 +327,32 @@ internal sealed class DesignBasisPanel : UserControl
                 ? NumberCell(number)
                 : Cell(value, false);
             _cells[(title, label)] = cell;
+            valueCells.Add(cell);
             layout.Controls.Add(cell, 1, row);
+        }
+
+        const int LabelGap = 10, ValueMargin = 3;
+        void Relayout()
+        {
+            int labelWidth = rows.Count == 0 ? 0 : rows.Max(r => TextRenderer.MeasureText(r.Label, BodyFont, new Size(int.MaxValue, 0), TextFormatFlags.SingleLine).Width) + 8; // drawn with the Label's own padding, so measure with it
+            layout.ColumnStyles[0].Width = labelWidth + LabelGap;
+            int available = group.Width - 2 - layout.Padding.Horizontal - (labelWidth + LabelGap) - ValueMargin;
+            int total = 0;
+            for (int i = 0; i < valueCells.Count; i++)
+            {
+                int height = RowHeight;
+                if (valueCells[i] is Label valueLabel && available > 20)
+                {
+                    // Slack of 8 px so the measured line count never undershoots what the Label really draws.
+                    Size size = TextRenderer.MeasureText(valueLabel.Text, valueLabel.Font, new Size(available - 8, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                    // At most two lines in this narrow panel; a longer value ends in an ellipsis and the tooltip has it all.
+                    int twoLines = TextRenderer.MeasureText("Ag" + Environment.NewLine + "Ag", valueLabel.Font, new Size(available - 8, int.MaxValue), TextFormatFlags.NoPadding).Height;
+                    height = Math.Max(RowHeight, Math.Min(size.Height, twoLines) + 5);
+                }
+                layout.RowStyles[i].Height = height;
+                total += height;
+            }
+            group.Height = HeaderHeight + total + 13 + 2 + nextHeight;
         }
 
         Panel header = new()
@@ -373,6 +408,8 @@ internal sealed class DesignBasisPanel : UserControl
             group.Controls.Add(next);
             group.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 4, BackColor = UiPalette.Accent });
         }
+        Relayout();
+        _relayouts[group] = Relayout;
         _stack.Controls.Add(group);
     }
 
@@ -387,11 +424,11 @@ internal sealed class DesignBasisPanel : UserControl
 
     private static Label CellCore(string text, bool label) => new()
     {
-        Dock = label ? DockStyle.None : DockStyle.Fill,
-        Anchor = label ? AnchorStyles.Left : AnchorStyles.Left | AnchorStyles.Right,
-        AutoSize = label,
+        Dock = DockStyle.Fill, // UI-58: label fills its measured column; value fills the rest and wraps (no ellipsis)
+        AutoSize = false,
+        UseMnemonic = false,
         Margin = label ? new Padding(0, 0, 10, 0) : new Padding(3, 0, 0, 0),
-        AutoEllipsis = !label,
+        AutoEllipsis = !label, // UI-58: values wrap to two lines, then end in an ellipsis (full text in the tooltip)
         Text = text,
         TextAlign = label ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight,
         ForeColor = label ? UiPalette.MutedText : UiPalette.Text,

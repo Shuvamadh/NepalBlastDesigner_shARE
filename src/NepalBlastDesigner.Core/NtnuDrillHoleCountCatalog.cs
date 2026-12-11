@@ -206,6 +206,31 @@ public static class NtnuDrillHoleCountCatalog
         return InRange(drilledLengthM, skill == DrillingSkillLevel.High ? null : low, skill == DrillingSkillLevel.Low ? null : high);
     }
 
+    /// <summary>Cross-section range (m2) over which the main curve(s) read for this blastability were plotted (Medium: both).
+    /// Used to redraw Fig. 3.10/3.11 in reports; same range test as <see cref="IsAreaInPlottedRange"/>.</summary>
+    public static (double Min, double Max) PlottedAreaRangeM2(SprBlastability spr, double holeDiameterMm = 48.0)
+    {
+        (Curve poor, Curve good) = MainCurves(holeDiameterMm);
+        return spr switch
+        {
+            SprBlastability.Poor => (poor.PlottedMin, poor.PlottedMax),
+            SprBlastability.Good => (good.PlottedMin, good.PlottedMax),
+            _ => (Math.Max(poor.PlottedMin, good.PlottedMin), Math.Min(poor.PlottedMax, good.PlottedMax))
+        };
+    }
+
+    /// <summary>Drilled-length range (m) of the kbl inset curve(s) a skill level reads (Medium: both). Used to redraw the inset in reports.</summary>
+    public static (double Min, double Max) PlottedDrilledLengthRangeM(DrillingSkillLevel skill, double holeDiameterMm = 48.0)
+    {
+        (Curve low, Curve high) = KblCurves(holeDiameterMm);
+        return skill switch
+        {
+            DrillingSkillLevel.Low => (low.PlottedMin, low.PlottedMax),
+            DrillingSkillLevel.High => (high.PlottedMin, high.PlottedMax),
+            _ => (Math.Max(low.PlottedMin, high.PlottedMin), Math.Min(low.PlottedMax, high.PlottedMax))
+        };
+    }
+
     private static bool InRange(double x, Curve? a, Curve? b) =>
         (a is null || (x >= a.PlottedMin && x <= a.PlottedMax)) && (b is null || (x >= b.PlottedMin && x <= b.PlottedMax));
 

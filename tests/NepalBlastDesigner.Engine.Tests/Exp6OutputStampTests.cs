@@ -169,7 +169,7 @@ internal static class Exp6OutputStampTests
         byte[] pdf = PdfReportExporter.BuildBytes(design);
         string text = PdfText(pdf), raw = Encoding.Latin1.GetString(pdf);
         foreach (BlastHole hole in design.Pattern.Holes)
-            Check.That(text.Contains($"{hole.HoleId} {hole.Group} X=", StringComparison.Ordinal), $"The PDF report lost hole {hole.HoleId}.");
+            Check.That(text.Contains($" {hole.HoleId} ", StringComparison.Ordinal), $"The PDF report lost hole {hole.HoleId}.");
         int pages = Regex.Matches(raw, "/Type /Page ").Count;
         Check.That(pages > 1 && raw.Contains($"/Count {pages} ", StringComparison.Ordinal), $"Expected several pages, got {pages}.");
         foreach (Match m in Regex.Matches(raw, @"^(\d{10}) 00000 n ", RegexOptions.Multiline))

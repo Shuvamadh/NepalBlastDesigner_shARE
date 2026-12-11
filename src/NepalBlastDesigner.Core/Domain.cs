@@ -71,6 +71,15 @@ public enum ContourQualityClass { WaterTunnel, ProductQuality, ContourBlasting }
 public enum ContourQualityTarget { Normal, Smooth, Presplit }
 public enum MethodModel { NtnuModel, SwedishLangefors }
 
+/// <summary>Mesh resolution of the Simulation tab: a numerical-resolution choice, not an engineering value. Does not change the blast design.</summary>
+public enum SimulationDetail { Coarse, Normal, Fine }
+
+/// <summary>Which charged holes the Simulation tab loads: only the cut group, cut plus stoping, or every charged hole. A numerical-scope choice for quicker checks; does not change the blast design.</summary>
+public enum SimulationScope { WholeRound, CutAndStoping, CutOnly }
+
+/// <summary>Outer model boundary of the simulation: non-reflecting (waves leave) or fixed (all displacements held, waves reflect).</summary>
+public enum SimulationOuterBoundary { NonReflecting, Fixed }
+
 public sealed class AppProject
 {
     public string ProjectName { get; set; } = "Nepal Hydropower Project";
@@ -188,6 +197,23 @@ public sealed class DesignInput
     /// consumed by the charging engine - see <see cref="ContourQualityTarget"/>.</summary>
     public ContourQualityTarget ContourQualityTargetSetting { get; set; } = ContourQualityTarget.Normal;
     public double OverbreakAllowance { get; set; } = 0.1;
+    /// <summary>Mesh resolution of the Simulation tab. Read only by the simulation; changes no design output. Old files without it load as Normal.</summary>
+    public SimulationDetail SimulationDetail { get; set; } = SimulationDetail.Normal;
+    // ---- Simulation options (read only by the Simulation tab; none changes a design output; old files load the defaults) ----
+    /// <summary>Which charged holes are loaded in the simulation (default whole round).</summary>
+    public SimulationScope SimulationScope { get; set; } = SimulationScope.WholeRound;
+    /// <summary>Rise time constant of the borehole pressure pulse, microseconds.</summary>
+    public double SimulationPulseRiseTimeUs { get; set; } = 50.0;
+    /// <summary>Decay time constant of the borehole pressure pulse, microseconds.</summary>
+    public double SimulationPulseDecayTimeUs { get; set; } = 1000.0;
+    /// <summary>Decoupling exponent gamma in the pressure reduction (d_c/d_h)^(2 gamma).</summary>
+    public double SimulationDecouplingGamma { get; set; } = 1.2;
+    /// <summary>Dynamic increase factor on the tensile strength (strain-rate effect); 1.0 = static strength.</summary>
+    public double SimulationTensileDif { get; set; } = 1.0;
+    /// <summary>Simulated time after each distinct charged delay, ms.</summary>
+    public double SimulationWindowAfterDelayMs { get; set; } = 10.0;
+    /// <summary>Outer model boundary condition.</summary>
+    public SimulationOuterBoundary SimulationOuterBoundary { get; set; } = SimulationOuterBoundary.NonReflecting;
     public ExcavationMethod ExcavationMethod { get; set; } = ExcavationMethod.FullFace;
     public RockType RockType { get; set; } = RockType.Gneiss;
     public GeologyInputModelType GeologyInputModelType { get; set; } = GeologyInputModelType.CombinedAdvanced;

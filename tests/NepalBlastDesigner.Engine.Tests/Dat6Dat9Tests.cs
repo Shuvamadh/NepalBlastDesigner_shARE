@@ -271,7 +271,7 @@ internal static class Dat6Dat9Tests
         BlastDesign design = DesignEngine.Calculate(input);
         DrawingSheet sheet = DrawingSheetLayout.Build(design);
         string text = string.Join("\n", sheet.Texts.Select(t => t.Text));
-        Check.That(text.Contains("Sheet product [TEMPLATE]") || text.Contains("[TEMPLATE]"), "The sheet's charging table shows the status beside the product.");
+        Check.That(sheet.Texts.Any(t => t.Text.StartsWith("E1 = Sheet product (Template - verify before use)", StringComparison.Ordinal)), "The key under the charging table names the product with its status.");
         Check.That(text.Contains("Template - verify before use") && text.Contains("Supplier confirmed") && text.Contains("Contour product"), "The sheet notes list every product with its status.");
 
         string html = HtmlReportExporter.BuildString(design);

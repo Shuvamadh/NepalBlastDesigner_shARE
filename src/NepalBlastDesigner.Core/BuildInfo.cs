@@ -18,7 +18,7 @@ public static class BuildInfo
     public static string BuildId { get; } =
         typeof(BuildInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "BuildId")?.Value ?? "dev";
 
-    /// <summary>For example "RoundCAD 0.9.0-beta.1 (build v188, f604a41)".</summary>
+    /// <summary>For example "TUNDRA 0.9.0-beta.1 (build v188, f604a41)".</summary>
     public static string Display { get; } = $"{Branding.ProductName} {Version} (build {BuildId}, {Commit})";
 
     private static string ShortCommit(string informational)

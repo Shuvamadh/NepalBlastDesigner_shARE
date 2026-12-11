@@ -36,6 +36,22 @@ internal static class Exp4DrawingSheetTests
         ViewTitlesSitBelowTheirFrames();
         LineWeightsFollowTheRoleTable();
         WriteDemoSheetIfRequested();
+        ExplosiveIsKeyedOnceAndNamedUnderTheTable();
+    }
+
+    private static void ExplosiveIsKeyedOnceAndNamedUnderTheTable()
+    {
+        BlastDesign design = Design();
+        DrawingSheet sheet = DrawingSheetLayout.Build(design);
+        string full = ProductStatus.NameWithStatus(design.Input.ExplosiveSnapshot);
+        Check.That(sheet.Texts.Any(t => t.Text == "E1 = " + full), $"Key line 'E1 = {full}' missing from the sheet.");
+        SheetRegion table = sheet.Regions.Single(r => r.Name == "ChargingTable");
+        List<SheetText> cells = sheet.Texts.Where(t => t.Text.StartsWith("E1", StringComparison.Ordinal) && !t.Text.Contains('=')
+            && t.X >= table.X && t.X <= table.Right && t.Y >= table.Y && t.Y <= table.Bottom).ToList();
+        Check.That(cells.Count > 0, "No EXPLOSIVE cell carries the key E1.");
+        Check.That(cells.All(t => t.Text.Length <= 12), "An EXPLOSIVE cell is longer than a short key plus size.");
+        Check.That(!sheet.Texts.Any(t => t.Text.Contains(design.Input.ExplosiveSnapshot.ProductName, StringComparison.Ordinal) && !t.Text.StartsWith("E1 =", StringComparison.Ordinal)
+            && t.Y >= table.Y && t.Y <= table.Bottom), "The product name is repeated inside the charging table.");
     }
 
     private static (double Left, double Top, double Right, double Bottom) Bounds(DrawingSheet sheet, string tag)

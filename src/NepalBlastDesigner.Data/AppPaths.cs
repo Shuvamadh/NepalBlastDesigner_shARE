@@ -3,7 +3,9 @@ namespace NepalBlastDesigner.Data;
 /// <summary>The per-user folders of the program (UI-35). One place, so every file lands under one name.</summary>
 public static class AppPaths
 {
-    public const string FolderName = "RoundCAD";
+    public const string FolderName = "TUNDRA";
+    /// <summary>Folder name used by the builds named RoundCAD (v188 up to the TUNDRA rename).</summary>
+    public const string PreviousFolderName = "RoundCAD";
     /// <summary>Folder name used by every build up to v187.</summary>
     public const string LegacyFolderName = "NepalBlastDesigner";
 
@@ -26,11 +28,21 @@ public static class AppPaths
     public static void UseRoot(string root) => _overrideRoot = root;
 
     /// <summary>
-    /// Copies the old program folder to the new one, once: only when the new folder does not exist yet.
-    /// The old folder is left in place, so an older build still finds its files.
+    /// Copies the old program folders to the new ones, once: only when the new folder does not exist yet.
+    /// Roaming data (library, preferences, templates) comes from the RoundCAD folder, else from the older
+    /// NepalBlastDesigner folder; the local log folder comes from the RoundCAD folder. The old folders are left in place,
+    /// so an older build still finds its files. UseRoot overrides (tests, unattended runs) are never migrated.
     /// </summary>
-    public static bool MigrateLegacyFolder() => _overrideRoot is null && MigrateLegacyFolder(
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), LegacyFolderName), DataRoot);
+    public static bool MigrateLegacyFolder()
+    {
+        if (_overrideRoot is not null) return false;
+        string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        bool copied = MigrateLegacyFolder(Path.Combine(roaming, PreviousFolderName), DataRoot)
+            || MigrateLegacyFolder(Path.Combine(roaming, LegacyFolderName), DataRoot);
+        copied |= MigrateLegacyFolder(Path.Combine(local, PreviousFolderName), LogRoot);
+        return copied;
+    }
 
     public static bool MigrateLegacyFolder(string legacyRoot, string newRoot)
     {

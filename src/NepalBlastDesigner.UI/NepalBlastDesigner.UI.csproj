@@ -12,9 +12,9 @@
          their real per-monitor DPI - the cause of clipped ribbon-tab text, clipped bottom-panel
          buttons, and other pixel-constant layout defects seen at 125% scaling. -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <AssemblyTitle>RoundCAD</AssemblyTitle>
+    <AssemblyTitle>TUNDRA</AssemblyTitle>
     <Description>Tunnel drill-and-blast design</Description>
-    <ApplicationIcon>RoundCAD.ico</ApplicationIcon>
+    <ApplicationIcon>TUNDRA.ico</ApplicationIcon>
   </PropertyGroup>
 
   <!-- INF-28: the smoke harness (every smoke and screenshot switch, BetaSmokes*.cs and the *Smoke.cs files) is
@@ -31,7 +31,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="RoundCAD.ico" LogicalName="RoundCAD.ico" />
+    <EmbeddedResource Include="TUNDRA.ico" LogicalName="TUNDRA.ico" />
+    <EmbeddedResource Include="Resources\icons.json" LogicalName="icons.json" />
     <EmbeddedResource Include="BetaLicence.txt" LogicalName="BetaLicence.txt" />
   </ItemGroup>
 
@@ -49,6 +50,35 @@
     <ProjectReference Include="..\NepalBlastDesigner.Export\NepalBlastDesigner.Export.csproj" />
     <ProjectReference Include="..\NepalBlastDesigner.Data\NepalBlastDesigner.Data.csproj" />
     <ProjectReference Include="..\NepalBlastDesigner.Intelligence\NepalBlastDesigner.Intelligence.csproj" />
+    <ProjectReference Include="..\NepalBlastDesigner.Simulation\NepalBlastDesigner.Simulation.csproj" />
   </ItemGroup>
+
+  <!-- Bundled simulation tools (OpenCourant AGPL-3.0, Gmsh GPL-2.0-or-later). Unmodified third-party programs that
+       RoundCAD only starts as separate processes; never linked. Fetched by scripts/fetch_sim_tools.ps1 into
+       third_party/sim-tools (gitignored, not committed). Copied into the win-x64 publish output as
+       tools/opencourant, tools/gmsh, tools/sources, plus the notices and licence texts. Missing folders only warn. -->
+  <PropertyGroup>
+    <SimToolsRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../third_party/sim-tools'))/</SimToolsRoot>
+    <RepoRootDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))/</RepoRootDir>
+  </PropertyGroup>
+  <Target Name="BundleSimTools" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('win'))">
+    <ItemGroup>
+      <SimOpenCourantFiles Include="$(SimToolsRoot)opencourant/**/*" />
+      <SimGmshFiles Include="$(SimToolsRoot)gmsh/**/*" />
+      <SimSourceFiles Include="$(SimToolsRoot)sources/**/*" />
+      <SimLicenceFiles Include="$(RepoRootDir)licenses/*" />
+    </ItemGroup>
+    <PropertyGroup>
+      <SimToolsFound Condition="Exists('$(SimToolsRoot)opencourant/exec') And Exists('$(SimToolsRoot)gmsh') And Exists('$(SimToolsRoot)sources')">true</SimToolsFound>
+    </PropertyGroup>
+    <Warning Condition="'$(SimToolsFound)' != 'true'"
+             Text="Simulation tools (OpenCourant, Gmsh and their sources) not found in third_party/sim-tools - the published build will NOT contain the blast simulation tools. Run scripts/fetch_sim_tools.ps1 (Windows) or scripts/fetch_sim_tools.sh first." />
+    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimOpenCourantFiles)" DestinationFiles="@(SimOpenCourantFiles->'$(PublishDir)tools/opencourant/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimGmshFiles)" DestinationFiles="@(SimGmshFiles->'$(PublishDir)tools/gmsh/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimSourceFiles)" DestinationFiles="@(SimSourceFiles->'$(PublishDir)tools/sources/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- Notices and licence texts ship with every win publish, even when the tools are missing. -->
+    <Copy SourceFiles="$(RepoRootDir)THIRD_PARTY_NOTICES.md" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(RepoRootDir)THIRD_PARTY_NOTICES.md')" />
+    <Copy SourceFiles="@(SimLicenceFiles)" DestinationFolder="$(PublishDir)licenses" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

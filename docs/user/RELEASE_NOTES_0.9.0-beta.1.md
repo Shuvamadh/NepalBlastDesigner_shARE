@@ -1,6 +1,6 @@
-# RoundCAD 0.9.0-beta.1 - release notes
+# TUNDRA 0.9.0-beta.1 - release notes
 
-RoundCAD designs drill-and-blast rounds for tunnels: hole pattern, charging, firing order and the
+TUNDRA designs drill-and-blast rounds for tunnels: hole pattern, charging, firing order and the
 drawing sheet. This is a beta for a small group of named engineers. Every design must be checked by a
 qualified engineer before it is used on site.
 

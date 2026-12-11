@@ -22,6 +22,8 @@ internal static partial class BetaSmokes
         ["--smoke-field-results"] = _ => FieldResults(),
         ["--smoke-export-buttons"] = _ => ExportButtons(),
         ["--smoke-report-problem"] = _ => ReportProblem(),
+        ["--smoke-firing-sequence"] = _ => FiringSequenceFrame(),
+        ["--smoke-blast-simulation"] = _ => BlastSimulationFrame(),
     };
 
     /// <summary>Child process of the recovery and lock smokes.</summary>
@@ -130,6 +132,53 @@ internal static partial class BetaSmokes
         Cleanup(root);
     }
 
+    // ---- Firing sequence -----------------------------------------------------------------------------------------
+
+    private static void FiringSequenceFrame()
+    {
+        NepalBlastDesigner.Core.BlastDesign design = NepalBlastDesigner.Engine.DesignEngine.Calculate(MainForm.CreateDemoReadyInput());
+        using SimulationViewControl form = new();
+        form.LoadDesign(design);
+        Require(form.Sequence is not null, "the firing sequence was not built.");
+        Require(form.Sequence.Events.Count >= 2, "the firing sequence has fewer than two events.");
+        Require(Math.Abs(form.Sequence.TotalChargeKg - design.Pattern.Holes.Where(h => !h.IsEmpty && h.ChargeKg > 0).Sum(h => h.ChargeKg)) < 1e-9, "sequence charge differs from the holes' charge.");
+        form.SetFiringTime(form.EndMs / 2);
+        using Bitmap bmp = form.Render(new Size(640, 480));
+        Require(bmp.Width == 640 && bmp.Height == 480, "the frame has the wrong size.");
+        bool anyDrawn = false;
+        for (int x = 0; x < bmp.Width && !anyDrawn; x += 4)
+            for (int y = 0; y < bmp.Height && !anyDrawn; y += 4)
+                anyDrawn = bmp.GetPixel(x, y).ToArgb() != Color.White.ToArgb();
+        Require(anyDrawn, "the frame is blank.");
+        string dir = TempDir("firing");
+        bmp.Save(Path.Combine(dir, "firing_mid.png"), System.Drawing.Imaging.ImageFormat.Png);
+        Console.WriteLine($"Firing sequence frame: {form.Sequence.Events.Count} events, last {form.Sequence.LastEventTimeMs:0} ms, frame rendered at mid time.");
+        Cleanup(dir);
+    }
+
+    // ---- Blast simulation ----------------------------------------------------------------------------------------
+
+    private static void BlastSimulationFrame()
+    {
+        NepalBlastDesigner.Core.BlastDesign design = NepalBlastDesigner.Engine.DesignEngine.Calculate(MainForm.CreateDemoReadyInput());
+        using SimulationViewControl form = new();
+        form.LoadDesign(design);
+        form.LoadResultForSmoke(SimulationViewControl.CreateSyntheticResult());
+        form.ShowMode = "Damage";
+        Require(form.FrameCount == 3, "the synthetic result did not load 3 frames.");
+        using Bitmap bmp = form.Render(new Size(640, 480));
+        Require(bmp.Width == 640 && bmp.Height == 480, "the results frame has the wrong size.");
+        bool anyDrawn = false;
+        for (int x = 0; x < bmp.Width && !anyDrawn; x += 4)
+            for (int y = 0; y < bmp.Height && !anyDrawn; y += 4)
+                anyDrawn = bmp.GetPixel(x, y).ToArgb() != Color.White.ToArgb();
+        Require(anyDrawn, "the results frame is blank.");
+        string dir = TempDir("blastsim");
+        bmp.Save(Path.Combine(dir, "blast_sim_frame.png"), System.Drawing.Imaging.ImageFormat.Png);
+        Console.WriteLine("Blast simulation results frame rendered from a synthetic 10x10 mesh (3 frames).");
+        Cleanup(dir);
+    }
+
     // ---- INF-30 ------------------------------------------------------------------------------------------------
 
     private static void ReportProblem()
@@ -137,7 +186,7 @@ internal static partial class BetaSmokes
         string root = TempDir("report");
         AppPaths.UseRoot(Path.Combine(root, "data"));
         Directory.CreateDirectory(AppPaths.LogRoot);
-        File.WriteAllText(Path.Combine(AppPaths.LogRoot, "RoundCAD.crash.log"), "a logged error");
+        File.WriteAllText(Path.Combine(AppPaths.LogRoot, "TUNDRA.crash.log"), "a logged error");
         string outDir = Path.Combine(root, "out");
         using MainForm form = Open();
         form.LoadDemoDefaultsAndCompute();
@@ -147,7 +196,7 @@ internal static partial class BetaSmokes
         {
             string[] names = archive.Entries.Select(e => e.FullName).ToArray();
             Require(names.Any(n => n.StartsWith(ProblemReport.ProjectFolder, StringComparison.Ordinal) && n.EndsWith(".nbdproj", StringComparison.Ordinal)), "the zip has no project file.");
-            Require(names.Any(n => n.StartsWith(ProblemReport.LogFolder, StringComparison.Ordinal) && n.EndsWith("RoundCAD.crash.log", StringComparison.Ordinal)), "the zip has no log.");
+            Require(names.Any(n => n.StartsWith(ProblemReport.LogFolder, StringComparison.Ordinal) && n.EndsWith("TUNDRA.crash.log", StringComparison.Ordinal)), "the zip has no log.");
             Require(names.Contains(ProblemReport.VersionEntry), "the zip has no version.txt.");
             using StreamReader reader = new(archive.GetEntry(ProblemReport.VersionEntry)!.Open());
             Require(reader.ReadToEnd().Contains(BuildInfo.Version, StringComparison.Ordinal), "version.txt does not name the version.");
@@ -413,7 +462,7 @@ internal static partial class BetaSmokes
 
     private static string TempDir(string name)
     {
-        string dir = Path.Combine(Path.GetTempPath(), $"roundcad_{name}_{Guid.NewGuid():N}");
+        string dir = Path.Combine(Path.GetTempPath(), $"tundra_{name}_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return dir;
     }

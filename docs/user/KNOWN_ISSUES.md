@@ -1,4 +1,4 @@
-# RoundCAD known issues
+# TUNDRA known issues
 
 This is the list of problems the developers know about in this beta. Read it before you rely on a result.
 Nothing here is hidden by the program. Where the program checks it, a warning appears in the **Warnings** tab.
@@ -10,7 +10,7 @@ If you find a problem that is not listed, use **Report a problem** (Output tab, 
 1. **The specific charge can be below the NTNU band on some faces (warning W106).**
    After the NTNU cut and the floor-band rows were changed, a parallel-cut round now drills fewer holes, as the NTNU method does.
    The charge per hole is then lower than the NTNU worked examples. On some faces the specific charge (kg per m3) lands 6 to 20 percent under the lower edge of the NTNU band.
-   RoundCAD shows warning **W106**. Do not tune the round to hide it. Check the charge hole by hole, and decide with your own experience.
+   TUNDRA shows warning **W106**. Do not tune the round to hide it. Check the charge hole by hole, and decide with your own experience.
    Detail: `docs/verification/BASELINE_REAPPROVAL_2026-12-09.md`. The fix is planned (charge per hole against NTNU 2A-05 Table 6.1 and Zare and Bruland).
 
 2. **Hand-checked golden cases do not match the books in every number.**
@@ -21,11 +21,11 @@ If you find a problem that is not listed, use **Report a problem** (Output tab, 
    These four expected-failure tests are on purpose. They are residuals that are reported honestly. They are not hidden by changed constants.
 
 3. **Floor band rows are an engineering approximation.**
-   RoundCAD adds easer rows above the lifters to fill the floor band, on the NTNU path only. The Method Trace labels this as an approximation. Check the floor area on your drawing.
+   TUNDRA adds easer rows above the lifters to fill the floor band, on the NTNU path only. The Method Trace labels this as an approximation. Check the floor area on your drawing.
 
 ## Library and detonators
 
-4. **A detonator series you import is only as good as your file.** RoundCAD checks the shape of the file, not the times. Copy them from the box label or datasheet.
+4. **A detonator series you import is only as good as your file.** TUNDRA checks the shape of the file, not the times. Copy them from the box label or datasheet.
 5. **The generic MS and LP series match no supplier.** Use them for a first look only.
 6. **A saved project keeps its own copy of the explosive and detonator series it uses.** If the library changes later, the project opens with the old values and shows a note in the status bar. Nothing is changed unless you change it.
 7. **Library explosives marked as template or unverified** cannot be approved. Check the datasheet, or enter your own product.

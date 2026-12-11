@@ -19,6 +19,10 @@ internal sealed class PhasePropertiesPanel : UserControl
     /// <summary>UI-2: opens the detailed dialog behind a phase ("section", "rock", "drilling",
     /// "explosive", "timing") for inputs the panel does not edit inline.</summary>
     public Action<string>? OpenDetailDialog { get; set; }
+    /// <summary>Simulation detail edit: stored in the input and used by the Simulation tab only, so the design is not marked stale.</summary>
+    public Action<SimulationDetail>? ApplySimulationDetail { get; set; }
+    /// <summary>Edits another simulation option on the input. Like <see cref="ApplySimulationDetail"/> it never stales the blast design.</summary>
+    public Action<Action<DesignInput>, string>? ApplySimulationOption { get; set; }
 
     public PhasePropertiesPanel()
     {
@@ -388,6 +392,72 @@ internal sealed class PhasePropertiesPanel : UserControl
         _stack.Controls.Add(table.Root);
     }
 
+    private void AddSimulationEditor(DesignInput input)
+    {
+        ToolTip tip = new() { AutoPopDelay = 20000 };
+        EditTable table = new("Simulation");
+        ComboBox detail = table.AddCombo("Simulation detail", Enum.GetValues<SimulationDetail>(), input.SimulationDetail);
+        tip.SetToolTip(detail, SimulationDetailTip);
+        detail.SelectedIndexChanged += (_, _) =>
+        {
+            if (detail.SelectedItem is SimulationDetail d) ApplySimulationDetail?.Invoke(d);
+        };
+        ComboBox scope = table.AddCombo("Simulation scope", Enum.GetValues<SimulationScope>(), input.SimulationScope);
+        tip.SetToolTip(scope, "Which charged holes are fired: Whole round (default), Cut and stoping, or Cut only. Smaller scopes run faster. Engineering choice, no published default.");
+        scope.SelectedIndexChanged += (_, _) =>
+        {
+            if (scope.SelectedItem is SimulationScope sc) ApplySimulationOption?.Invoke(i => i.SimulationScope = sc, $"Simulation scope set to {sc}.");
+        };
+        table.AddNote(SimulationDetailTip);
+        Button toggle = new() { Text = "Advanced simulation settings  [+]", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 8.25f), FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft };
+        table.AddControl(toggle, 28);
+        _stack.Controls.Add(table.Root);
+
+        EditTable adv = new("Advanced simulation settings");
+        adv.Root.Visible = false;
+        toggle.Click += (_, _) =>
+        {
+            adv.Root.Visible = !adv.Root.Visible;
+            toggle.Text = adv.Root.Visible ? "Advanced simulation settings  [-]" : "Advanced simulation settings  [+]";
+        };
+        NumericUpDown Num(string label, double value, decimal min, decimal max, decimal step, int dec, string text, Action<DesignInput, double> set)
+        {
+            NumericUpDown box = adv.AddNumber(label, value, min, max, step, dec);
+            tip.SetToolTip(box, text);
+            box.ValueChanged += (_, _) =>
+            {
+                double v = (double)box.Value;
+                ApplySimulationOption?.Invoke(i => set(i, v), $"{label} set to {v:0.##}.");
+            };
+            return box;
+        }
+        Num("Pulse rise time, us", input.SimulationPulseRiseTimeUs, 10, 200, 5m, 0,
+            "Rise time constant of the borehole pressure pulse. Default 50 us. Engineering approximation of the Duvall (1953) double-exponential pulse; not site calibrated, no published range.",
+            (i, v) => i.SimulationPulseRiseTimeUs = v);
+        Num("Pulse decay time, us", input.SimulationPulseDecayTimeUs, 200, 5000, 50m, 0,
+            "Decay time constant of the borehole pressure pulse. Default 1000 us. Engineering approximation of the Duvall (1953) pulse; not site calibrated, no published range.",
+            (i, v) => i.SimulationPulseDecayTimeUs = v);
+        Num("Decoupling gamma", input.SimulationDecouplingGamma, 1.2m, 1.4m, 0.05m, 2,
+            "Gas expansion exponent in the decoupling pressure reduction (dc/dh)^(2 gamma). Default 1.2; Jimeno, Jimeno and Carcedo (1995) and Persson, Holmberg and Lee (1994) use 1.2 to 1.4.",
+            (i, v) => i.SimulationDecouplingGamma = v);
+        Num("Tensile strength DIF", input.SimulationTensileDif, 1, 3, 0.1m, 1,
+            "Dynamic increase factor on the tensile strength (strain-rate effect). Default 1.0 = static, conservative. Rock tensile strength rises with strain rate (Zhang and Zhao 2014, Rock Mech Rock Eng 47(4)); values above 1 are your choice, not site calibrated.",
+            (i, v) => i.SimulationTensileDif = v);
+        Num("Window after delay, ms", input.SimulationWindowAfterDelayMs, 5, 50, 1m, 0,
+            "Simulated time after each distinct delay before the quiet time is skipped. Default 10 ms, enough for waves to cross the model about twice. Engineering approximation.",
+            (i, v) => i.SimulationWindowAfterDelayMs = v);
+        ComboBox boundary = adv.AddCombo("Outer boundary", Enum.GetValues<SimulationOuterBoundary>(), input.SimulationOuterBoundary);
+        tip.SetToolTip(boundary, "Non-reflecting (default): stress waves leave the model. Fixed: the outer edge is held and waves reflect back, which can add damage a real rock mass would not show.");
+        boundary.SelectedIndexChanged += (_, _) =>
+        {
+            if (boundary.SelectedItem is SimulationOuterBoundary ob) ApplySimulationOption?.Invoke(i => i.SimulationOuterBoundary = ob, $"Simulation outer boundary set to {ob}.");
+        };
+        adv.AddNote("Hover a field for its meaning, default and source. None of these changes the blast design.");
+        _stack.Controls.Add(adv.Root);
+    }
+
+    private const string SimulationDetailTip = "Mesh resolution for the Simulation tab. Fine is slower (about 4x Normal) but resolves cracks better.";
+
     /// <summary>Small two-column editor block matching the panel's read-only tables.</summary>
     private sealed class EditTable
     {
@@ -461,6 +531,8 @@ internal sealed class PhasePropertiesPanel : UserControl
             AddFull(button, 28);
         }
 
+        public void AddControl(Control c, float height) => AddFull(c, height);
+
         public void AddNote(string text)
         {
             Label note = new()
@@ -480,6 +552,8 @@ internal sealed class PhasePropertiesPanel : UserControl
             ("LP stock", "I-XX enabled"),
             ("Max charge/delay", $"{input.MaxChargePerDelay:0.##} kg")
         ]);
+
+        AddSimulationEditor(input);
 
         VibrationLimitEntry? entry = VibrationLimitCatalog.Entries.FirstOrDefault();
         AddRows("PPV Preset", [

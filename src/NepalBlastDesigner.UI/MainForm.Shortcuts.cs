@@ -22,6 +22,7 @@ public sealed partial class MainForm
         Add("Undo", Keys.Control | Keys.Z, UndoHoleEdit);
         Add("Redo", Keys.Control | Keys.Y, RedoHoleEdit);
         Add("Compute", Keys.F5, Compute);
+        Add("Section view", Keys.F7, ToggleSectionView);
 
         MenuStrip menu = new();
         menu.Items.Add(shortcuts);

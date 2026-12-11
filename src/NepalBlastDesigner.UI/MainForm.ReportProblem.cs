@@ -28,7 +28,7 @@ public sealed partial class MainForm
     /// <summary>Writes the report zip into <paramref name="folder"/> and returns its path.</summary>
     internal string ReportProblemTo(string folder)
     {
-        string temp = Path.Combine(Path.GetTempPath(), "roundcad_report_" + Guid.NewGuid().ToString("N"));
+        string temp = Path.Combine(Path.GetTempPath(), "tundra_report_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {

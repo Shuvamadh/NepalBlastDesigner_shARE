@@ -19,6 +19,11 @@ static class Program
     static void Main(string[] args)
     {
 #if SMOKES
+        // UI-58: audit the 100 % layout on a high-DPI screen. A DPI-unaware process is laid out at 96 dpi and
+        // PrintWindow captures that layout before Windows stretches it. Leave ROUNDCAD_DPI_UNAWARE unset to
+        // audit at the monitor's own scale (e.g. 150 %).
+        if (Environment.GetEnvironmentVariable("ROUNDCAD_DPI_UNAWARE") == "1")
+            Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         MainForm.UnattendedMode = args.Length > 0 &&
             (args[0].StartsWith("--smoke", StringComparison.OrdinalIgnoreCase) ||
              args[0].StartsWith("--screenshot", StringComparison.OrdinalIgnoreCase));
@@ -26,7 +31,7 @@ static class Program
         if (MainForm.UnattendedMode)
         {
             // Smokes and screenshots keep their hands off the user's preferences, templates and autosaves.
-            AppPaths.UseRoot(Path.Combine(Path.GetTempPath(), $"roundcad_unattended_{Environment.ProcessId}"));
+            AppPaths.UseRoot(Path.Combine(Path.GetTempPath(), $"tundra_unattended_{Environment.ProcessId}"));
             UserPreferences.UseDefaultsForUnattendedRun();
         }
         try
@@ -35,6 +40,7 @@ static class Program
             if (!MainForm.UnattendedMode) AppPaths.MigrateLegacyFolder();
 #if SMOKES
             if (BetaSmokes.TryRun(args)) return;
+            if (PolishAuditCaptures.TryRun(args)) return;
 #endif
             // INF-24: with a switch (smokes, screenshots, exports) an unhandled UI-thread exception must fail the run
             // (exit 1 through the catch below) instead of hanging on a dialog or passing silently.
@@ -1904,10 +1910,10 @@ static class Program
                 Application.DoEvents();
                 watchdog.Phase("output tabs and results");
                 OutputPageControl output = (OutputPageControl)GetPrivateField(form, "_outputPage");
-                if (!output.Visible || output.ModeNames.Count != 6 || output.ActiveMode != "Model" ||
-                    !output.ModeNames.SequenceEqual(["Model", "Round Sheet", "Drawing Sheet", "Passport", "Calculation Note", "3D View"]))
+                if (!output.Visible || output.ModeNames.Count != 7 || output.ActiveMode != "Model" ||
+                    !output.ModeNames.SequenceEqual(["Model", "Round Sheet", "Drawing Sheet", "Passport", "Calculation Note", "3D View", "Simulation"]))
                 {
-                    throw new InvalidOperationException("Model/Layout smoke failed: Compute did not remain on Model with the six output tabs available (EXP-4 added Drawing Sheet, UI-26 added 3D View).");
+                    throw new InvalidOperationException("Model/Layout smoke failed: Compute did not remain on Model with the seven output tabs available (EXP-4 added Drawing Sheet, UI-26 added 3D View, Simulation tab).");
                 }
                 string computedText = string.Join(" | ", FindControls<Label>(basis).Select(l => l.Text));
                 if (!computedText.Contains("Results", StringComparison.OrdinalIgnoreCase) || !computedText.Contains("✓", StringComparison.Ordinal))
@@ -2499,6 +2505,17 @@ static class Program
                 Console.WriteLine($"Section line hit points: hidden {hiddenHits}, shown {shownHits}.");
                 if (hiddenHits != 0) Fail($"{hiddenHits} hit points on section lines that are not drawn.");
                 if (shownHits == 0) Fail("visible section lines cannot be hit (guard too broad).");
+
+                // Canvas: the interactive section view is off by default, and when on the modern canvas has hittable lines.
+                canvas.SheetFurnitureEnabled = false;
+                if (canvas.SectionViewEnabled) Fail("section view is on by default.");
+                if (Hits() != 0) Fail("section lines hit with the section view off.");
+                canvas.SectionViewEnabled = true;
+                int modernHits = Hits();
+                Console.WriteLine($"Section view on (modern canvas): {modernHits} hit points.");
+                if (modernHits == 0) Fail("section view on, but the lines cannot be hit on the modern canvas.");
+                canvas.SectionViewEnabled = false;
+                if (Hits() != 0) Fail("section lines still hit after the section view was switched off.");
 
                 // Canvas: a resize re-fits until the user zooms, then keeps the zoom.
                 canvas.SheetFurnitureEnabled = false;
@@ -3895,7 +3912,7 @@ internal static class CrashLog
             try
             {
                 Directory.CreateDirectory(folder);
-                string path = Path.Combine(folder, "RoundCAD.crash.log");
+                string path = Path.Combine(folder, "TUNDRA.crash.log");
                 File.AppendAllText(path, text);
                 return path;
             }

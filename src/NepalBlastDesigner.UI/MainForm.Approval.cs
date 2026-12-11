@@ -44,7 +44,7 @@ public sealed partial class MainForm
         _canvas.Invalidate();
     }
 
-    /// <summary>For example "*headrace - Project / Tunnel - RoundCAD 0.9.0-beta.1". The star marks unsaved changes (UI-35, UI-41).</summary>
+    /// <summary>For example "*headrace - Project / Tunnel - TUNDRA 0.9.0-beta.1". The star marks unsaved changes (UI-35, UI-41).</summary>
     private void UpdateTitle()
     {
         string file = _projectPath is not null ? Path.GetFileNameWithoutExtension(_projectPath) : _suggestedFileName is not null ? Path.GetFileNameWithoutExtension(_suggestedFileName) : "Untitled";

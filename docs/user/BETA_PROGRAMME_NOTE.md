@@ -1,4 +1,4 @@
-# Beta programme note (REL-2, OD-20), RoundCAD 0.9.0-beta.1
+# Beta programme note (REL-2, OD-20), TUNDRA 0.9.0-beta.1
 
 Draft of 2026-12-10, waiting for owner approval.
 

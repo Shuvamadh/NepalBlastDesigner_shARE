@@ -80,6 +80,8 @@ internal sealed class GettingStartedDialog : Form
         CancelButton = ok;
         EngineeringDialogStyle.Apply(this, "Getting started",
             "Work down the Design Basis cards, then compute. Engineering outputs need review and approval by a qualified blasting engineer.", ok);
+        // UI-58: information-only dialog; Apply() renames "OK" to "Apply", which is dishonest here. DialogResult.OK is unchanged.
+        ok.Text = "Close";
     }
 
     private static void AddHeading(TableLayoutPanel table, string text)

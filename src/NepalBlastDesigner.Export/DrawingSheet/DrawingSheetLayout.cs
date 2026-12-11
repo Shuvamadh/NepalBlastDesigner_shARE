@@ -395,6 +395,106 @@ public static class DrawingSheetLayout
         return scale;
     }
 
+    // ------------------------------------------------------------------ UI-58: fit-to-cell text helpers
+
+    private const string Ellipsis = "...";   // UI-58: the stroke font has no U+2026 glyph, three full stops are used.
+    private const double MinTextFactor = 0.7, MinWrapFactor = 0.7, WrapGap = 0.6, WrapMargin = 1.4;
+
+    private static double TextW(string t, double h) => StrokeFont.WidthMm(t, h);
+
+    /// <summary>UI-58: cuts <paramref name="t"/> so that it plus "..." fits <paramref name="maxW"/> at height <paramref name="h"/>.</summary>
+    private static string TruncateToFit(string t, double h, double maxW)
+    {
+        if (TextW(t, h) <= maxW) return t;
+        while (t.Length > 0 && TextW(t.TrimEnd() + Ellipsis, h) > maxW) t = t[..^1];
+        t = t.TrimEnd();
+        return TextW(t + Ellipsis, h) <= maxW ? t + Ellipsis : "";
+    }
+
+    /// <summary>
+    /// UI-58 rule for one cell: (1) one line at the normal height if it fits; (2) else one line shrunk down to 70 %
+    /// (a single smaller line reads better than two cramped ones in a 5.7 mm row); (3) else two lines at 100 %..80 % of
+    /// the height when the row is tall enough; (4) else, at 70 %, two lines (if the row allows) or one line, cut with
+    /// "..." so that nothing ever leaves the cell.
+    /// </summary>
+    private static (List<string> Lines, double Size) FitLines(SheetBuilder b, string? text, double h, double maxW, double rowH)
+    {
+        string t = SheetBuilder.Clean(text);
+        if (t.Length == 0 || TextW(t, h) <= maxW) return ([t], h);
+        bool canWrap = t.Contains(' ');
+        bool TwoLinesFit(double s) => 2 * s + WrapGap <= rowH - WrapMargin;
+        double min = h * MinTextFactor;
+        for (double s = h; s >= min - 1e-9; s -= 0.1)
+            if (TextW(t, s) <= maxW) return ([t], s);
+        if (canWrap)
+            for (double s = h; s >= h * MinWrapFactor - 1e-9; s -= 0.1)
+            {
+                if (!TwoLinesFit(s)) continue;
+                List<string> w = b.Wrap(t, maxW, s, false);
+                if (w.Count <= 2 && w.All(l => TextW(l, s) <= maxW)) return (w, s);
+            }
+        if (canWrap && TwoLinesFit(min))
+        {
+            List<string> w = b.Wrap(t, maxW, min, false);
+            if (w.Count >= 2)
+            {
+                string second = TruncateToFit(string.Join(" ", w.Skip(1)), min, maxW);
+                return ([TruncateToFit(w[0], min, maxW), second], min);
+            }
+        }
+        return ([TruncateToFit(t, min, maxW)], min);
+    }
+
+    /// <summary>UI-58: draws a fitted cell text. <paramref name="x"/> is the left edge for Start, the centre for Middle, the right edge for End.</summary>
+    private static void FitText(SheetBuilder b, double x, double yTop, double rowH, string? text, double h, double maxW,
+        SheetTextAnchor anchor, bool bold = false, SheetColor? color = null)
+    {
+        (List<string> lines, double s) = FitLines(b, text, h, maxW, rowH);
+        if (lines.Count == 0 || (lines.Count == 1 && lines[0].Length == 0)) return;
+        double lead = s + WrapGap;
+        double block = s + (lines.Count - 1) * lead;
+        double ty = yTop + rowH / 2 - block / 2 + s;
+        foreach (string l in lines)
+        {
+            if (l.Length > 0) b.Text(x, ty, l, s, bold, anchor, color);
+            ty += lead;
+        }
+    }
+
+    /// <summary>UI-58: a row of ruled cells whose texts can never overrun (see <see cref="FitLines"/>).</summary>
+    private static void FitRow(SheetBuilder b, double x, double y, double[] widths, double rowH, string[] texts, double textH,
+        SheetStroke grid, bool indentFirst = false)
+    {
+        double cx = x;
+        for (int i = 0; i < widths.Length; i++)
+        {
+            b.Rect(cx, y, widths[i], rowH, grid);
+            if (i < texts.Length && !string.IsNullOrEmpty(texts[i]))
+            {
+                if (indentFirst && i == 0)
+                    FitText(b, cx + 6.5, y, rowH, texts[i], textH, widths[i] - 7.5, SheetTextAnchor.Start);
+                else
+                    FitText(b, cx + widths[i] / 2, y, rowH, texts[i], textH, widths[i] - 2, SheetTextAnchor.Middle);
+            }
+            cx += widths[i];
+        }
+    }
+
+    /// <summary>UI-58: title-block field (label top-left, value below) with a value that always fits.</summary>
+    private static void FitField(SheetBuilder b, double x, double y, double w, double h, string label, string value)
+    {
+        b.Rect(x, y, w, h, Rule);
+        b.Text(x + 1.5, y + 3.6, label, HSmall, false, SheetTextAnchor.Start);
+        (List<string> lines, double s) = FitLines(b, value, HMed, w - 4, 0);
+        // UI-58: a title-block value (status, drawing number...) must stay whole: shrink further (to half height)
+        // before falling back to the ellipsis.
+        string whole = SheetBuilder.Clean(value);
+        if (lines.Count == 1 && lines[0] != whole)
+            for (double t = s; t >= HMed * 0.5 - 1e-9; t -= 0.1)
+                if (TextW(whole, t) <= w - 4) { lines = [whole]; s = t; break; }
+        if (lines.Count > 0 && lines[0].Length > 0) b.Text(x + 2, y + h - 1.6, lines[0], s, false, SheetTextAnchor.Start);
+    }
+
     /// <summary>Stored hole length, toe depth and angle per group, beside the longitudinal view.</summary>
     private static void DrawLengthTable(SheetBuilder b, BlastDesign design, SheetRegion region, double x0, double y0)
     {
@@ -405,16 +505,16 @@ public static class DrawingSheetLayout
         const double titleH = 5.5, headH = 9.5, rowH = 5.5;
         b.BlockTitle(x0, y0, w, titleH, "LENGTH AND TOE DEPTH BY GROUP");
         double y = y0 + titleH;
-        b.Cells(x0, y, cw, headH, ["GROUP", "NO.", "LENGTH m", "TOE DEPTH m", "ANGLE deg"], HMed, true, Rule);
+        FitRow(b, x0, y, cw, headH, ["GROUP", "NO.", "LENGTH m", "TOE DEPTH m", "ANGLE deg"], HMed, Rule);
         y += headH;
         double top = y;
         foreach (HoleGroupType g in GroupOrder)
         {
             List<BlastHole> hs = design.Pattern.Holes.Where(h => h.Group == g).ToList();
             if (hs.Count == 0) continue;
-        b.Cells(x0, y, cw, rowH,
+            FitRow(b, x0, y, cw, rowH,
                 [GroupName(g), hs.Count.ToString(CultureInfo.InvariantCulture), Range(hs.Select(h => h.Length), "0.00"),
-                 Range(hs.Select(h => h.BottomAdvance), "0.00"), Range(hs.Select(h => h.Angle), "0.#")], HSmall, false, Rule);
+                 Range(hs.Select(h => h.BottomAdvance), "0.00"), Range(hs.Select(h => h.Angle), "0.#")], HSmall, Rule);
             y += rowH;
         }
         b.Rect(x0, top - headH, w, y - top + headH, TableFrame);
@@ -442,23 +542,58 @@ public static class DrawingSheetLayout
 
     private static string DetLabel(BlastHole h) => string.IsNullOrWhiteSpace(h.DetonatorLabel) ? h.DelayNumber.ToString(CultureInfo.InvariantCulture) : h.DetonatorLabel;
 
-    /// <summary>ENG-23: distinct product names used by the charged holes of one group.</summary>
-    private static string GroupProductNames(DesignInput input, List<BlastHole> holes) =>
-        string.Join(" / ", holes.Where(h => !h.IsEmpty)
-            .Select(h => ProductStatus.NameWithShortStatus(input.ProductFor(ZoneChargingPlanExtensions.ZoneOf(h)))).Distinct());
+    private static bool SameExplosive(ExplosiveProduct a, ExplosiveProduct b) =>
+        ReferenceEquals(a, b) ||
+        (a.Id == b.Id && a.Manufacturer == b.Manufacturer && a.ProductName == b.ProductName &&
+         a.CartridgeDiameter.Equals(b.CartridgeDiameter) && a.Density.Equals(b.Density) && a.ExplosiveType == b.ExplosiveType);
+
+    /// <summary>Products a charged hole loads: its zone product, plus the zone's separate bottom product when set.</summary>
+    private static IEnumerable<ExplosiveProduct> ProductsOfHole(DesignInput input, BlastHole h)
+    {
+        ChargeZone zone = ZoneChargingPlanExtensions.ZoneOf(h);
+        yield return input.ProductFor(zone);
+        ExplosiveProduct? bottom = input.BottomProductFor(zone);
+        if (bottom != null) yield return bottom;
+    }
+
+    /// <summary>Distinct products of all charged holes, in first-use order; the index + 1 is the sheet key (E1, E2 ...).</summary>
+    private static List<ExplosiveProduct> KeyedProducts(BlastDesign design)
+    {
+        List<ExplosiveProduct> list = [];
+        foreach (BlastHole h in design.Pattern.Holes.Where(h => !h.IsEmpty))
+            foreach (ExplosiveProduct p in ProductsOfHole(design.Input, h))
+                if (!list.Any(x => SameExplosive(x, p))) list.Add(p);
+        return list;
+    }
+
+    private static string ProductKey(List<ExplosiveProduct> keyed, ExplosiveProduct p) =>
+        "E" + (keyed.FindIndex(x => SameExplosive(x, p)) + 1).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Short EXPLOSIVE cell: "E1 - 32 mm" for one cartridge product, "E1 / E2" when a group uses several.</summary>
+    private static string ExplosiveCell(DesignInput input, List<ExplosiveProduct> keyed, List<BlastHole> charged)
+    {
+        List<ExplosiveProduct> used = [];
+        foreach (BlastHole h in charged)
+            foreach (ExplosiveProduct p in ProductsOfHole(input, h))
+                if (!used.Any(x => SameExplosive(x, p))) used.Add(p);
+        if (used.Count == 0) return "-";
+        if (used.Count > 1) return string.Join(" / ", used.Select(p => ProductKey(keyed, p)));
+        ExplosiveProduct only = used[0];
+        bool cartridge = only.ExplosiveType is ExplosiveType.CartridgeEmulsion or ExplosiveType.Slurry or ExplosiveType.GelatinDynamite or ExplosiveType.Permitted;
+        string key = ProductKey(keyed, only);
+        return cartridge && only.CartridgeDiameter > 0 ? key + " - " + F(only.CartridgeDiameter, "0.#") + " mm" : key;
+    }
 
     private static double DrawChargingTable(SheetBuilder b, DrawingSheet sheet, BlastDesign design, double y0)
     {
-        double[] cw = [40, 11, 15, 19, 32, 24, 15, 30];
+        double[] cw = [36, 9, 13, 17, 44, 22, 15, 30];   // UI-58: EXPLOSIVE 32 -> 44 mm (sum stays 186 = ColW)
         string[] head = ["GROUP", "NO.", "DIA. mm", "LENGTH m", "EXPLOSIVE", "CHARGE kg/hole", "STEM m", "DETONATORS"];
-        ExplosiveProduct ex = design.Input.ExplosiveSnapshot;
-        string product = ProductStatus.NameWithShortStatus(ex);
-        bool zonePlan = design.Input.HasZonePlan();
+        List<ExplosiveProduct> keyed = KeyedProducts(design);
         const double titleH = 5.5, headH = 10, rowH = 5.7;
         double y = y0;
         b.BlockTitle(RightX, y, ColW, titleH, "CHARGING TABLE BY HOLE GROUP");
         y += titleH;
-        b.Cells(RightX, y, cw, headH, head, HMed, true, Rule);
+        FitRow(b, RightX, y, cw, headH, head, HMed, Rule);
         y += headH;
         foreach (HoleGroupType g in GroupOrder)
         {
@@ -475,10 +610,10 @@ public static class DrawingSheetLayout
             string[] cells =
             [
                 GroupName(g), hs.Count.ToString(CultureInfo.InvariantCulture), Range(hs.Select(h => h.Diameter), "0.#"),
-                Range(hs.Select(h => h.Length), "0.00"), empty ? "-" : zonePlan ? GroupProductNames(design.Input, hs) : product,
+                Range(hs.Select(h => h.Length), "0.00"), empty ? "-" : ExplosiveCell(design.Input, keyed, charged),
                 empty ? "-" : Range(hs.Select(h => h.ChargeKg), "0.00"), empty ? "-" : Range(hs.Select(h => h.StemLength), "0.00"), det
             ];
-        b.Cells(RightX, y, cw, rowH, cells, HSmall, false, Rule, indentFirst: true);
+            FitRow(b, RightX, y, cw, rowH, cells, HSmall, Rule, indentFirst: true);
             DrawHoleSymbol(b, g, RightX + 3.2, y + rowH / 2, 1.0, "groupglyph");
             y += rowH;
         }
@@ -489,18 +624,31 @@ public static class DrawingSheetLayout
         for (int i = 0; i < 2; i++)
         {
             b.Line(x + cw[i], y, x + cw[i], y + rowH, Rule);
-            b.TextFit(x + cw[i] / 2, y + rowH / 2 + HSmall / 2, totals[i], HSmall, true, SheetTextAnchor.Middle, cw[i] - 2);
+            FitText(b, x + cw[i] / 2, y, rowH, totals[i], HSmall, cw[i] - 2, SheetTextAnchor.Middle, true);
             x += cw[i];
         }
         double mergedW = cw[2] + cw[3] + cw[4] + cw[5] + cw[6];
         b.Line(x + mergedW, y, x + mergedW, y + rowH, Rule);
-        b.TextFit(x + mergedW / 2, y + rowH / 2 + HSmall / 2,
+        FitText(b, x + mergedW / 2, y, rowH,
             $"Drilling {F(design.TotalDrillingMetres, "0.0")} m   |   Explosive {F(design.TotalExplosiveKg, "0.00")} kg",
-            HSmall, true, SheetTextAnchor.Middle, mergedW - 2);
+            HSmall, mergedW - 2, SheetTextAnchor.Middle, true);
         x += mergedW;
-        b.TextFit(x + cw[7] / 2, y + rowH / 2 + HSmall / 2, detonators + " pcs", HSmall, true, SheetTextAnchor.Middle, cw[7] - 2);
+        FitText(b, x + cw[7] / 2, y, rowH, detonators + " pcs", HSmall, cw[7] - 2, SheetTextAnchor.Middle, true);
         y += rowH;
         b.Rect(RightX, y0 + titleH, ColW, y - y0 - titleH, TableFrame);
+        // Explosive key directly under the table: the full product name with its status, once per product.
+        const double keyPitch = 3.9;
+        double ky = y + 1.2;
+        for (int i = 0; i < keyed.Count; i++)
+        {
+            string text = $"E{(i + 1).ToString(CultureInfo.InvariantCulture)} = {ProductStatus.NameWithStatus(keyed[i])}";
+            foreach (string line in b.Wrap(text, ColW - 4, HSmall, false))
+            {
+                b.Text(RightX + 1.5, ky + 2.6, line, HSmall, false, SheetTextAnchor.Start);
+                ky += keyPitch;
+            }
+        }
+        if (keyed.Count > 0) y = ky + 0.4;
         sheet.Regions.Add(new SheetRegion("ChargingTable", RightX, y0, ColW, y - y0));
         return y;
     }
@@ -531,8 +679,8 @@ public static class DrawingSheetLayout
         {
             b.Rect(RightX, y, half, rowH, Rule);
             b.Line(RightX + half * 0.6, y, RightX + half * 0.6, y + rowH, Rule);
-            b.TextFit(RightX + 1.5, y + rowH / 2 + HSmall / 2, name, HSmall, false, SheetTextAnchor.Start, half * 0.6 - 3);
-            b.TextFit(RightX + half - 1.5, y + rowH / 2 + HSmall / 2, value, HSmall, true, SheetTextAnchor.End, half * 0.4 - 3);
+            FitText(b, RightX + 1.5, y, rowH, name, HSmall, half * 0.6 - 3, SheetTextAnchor.Start);
+            FitText(b, RightX + half - 1.5, y, rowH, value, HSmall, half * 0.4 - 3, SheetTextAnchor.End, true);
             y += rowH;
         }
         double totalsBottom = y;
@@ -578,7 +726,7 @@ public static class DrawingSheetLayout
         [
             "All dimensions in metres and hole coordinates relative to the tunnel centre-line, unless stated otherwise.",
             detNote,
-            $"Charges, stemming and delays are the stored design values; explosive: {(design.Input.HasZonePlan() ? design.Input.ZoneProductSummary(ProductStatus.NameWithStatus) : ProductStatus.NameWithStatus(design.Input.ExplosiveSnapshot))}.",
+            $"Charges, stemming and delays are the stored design values; the explosive key (E1 ...) is explained under the charging table.",
             "Face view is drawn looking in the direction of advance; relief holes are uncharged.",
             "The scale bar applies to the face view only; the longitudinal view has its own scale (see title block) and must not be scaled from the face view.",
             "Hole numbers are shown above delay numbers; a thin leader marks a label that is moved away from its hole."
@@ -628,7 +776,10 @@ public static class DrawingSheetLayout
             b.Text(x + 1.5, y0 + 3.6, roles[i].Role, HSmall, false, SheetTextAnchor.Start);
             b.Text(x + 1.5, y0 + 7.0, "SIGNATURE / DATE", HSmall, false, SheetTextAnchor.Start);
             b.Line(x + 3, y0 + h - 5.2, x + w - 3, y0 + h - 5.2, Dim);
-            b.TextFit(x + 1.5, y0 + h - 1.6, roles[i].Name, HSmall, false, SheetTextAnchor.Start, w - 3);
+            {
+                (List<string> nl, double ns) = FitLines(b, roles[i].Name, HSmall, w - 3, 0);   // UI-58
+                if (nl[0].Length > 0) b.Text(x + 1.5, y0 + h - 1.6, nl[0], ns, false, SheetTextAnchor.Start);
+            }
         }
         sheet.Regions.Add(new SheetRegion("Signatures", RightX, y0, ColW, h));
     }
@@ -637,11 +788,11 @@ public static class DrawingSheetLayout
     {
         double[] cw = [16, 28, 102, ColW - 146];
         const double rowH = 6;
-        b.Cells(RightX, y0, cw, rowH, ["REV.", "DATE", "DESCRIPTION", "BY"], HMed, true, Rule);
-        b.Cells(RightX, y0 + rowH, cw, rowH,
-            [input.Revision, input.DesignDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "Blast round design - drawing sheet issue", input.PreparedBy], HSmall, false, Rule);
-        b.Cells(RightX, y0 + rowH * 2, cw, rowH, ["", "", "", ""], HSmall, false, Rule);
-        b.Cells(RightX, y0 + rowH * 3, cw, rowH, ["", "", "", ""], HSmall, false, Rule);
+        FitRow(b, RightX, y0, cw, rowH, ["REV.", "DATE", "DESCRIPTION", "BY"], HMed, Rule);
+        FitRow(b, RightX, y0 + rowH, cw, rowH,
+            [input.Revision, input.DesignDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "Blast round design - drawing sheet issue", input.PreparedBy], HSmall, Rule);
+        FitRow(b, RightX, y0 + rowH * 2, cw, rowH, ["", "", "", ""], HSmall, Rule);
+        FitRow(b, RightX, y0 + rowH * 3, cw, rowH, ["", "", "", ""], HSmall, Rule);
         b.Rect(RightX, y0, ColW, rowH * 4, TableFrame);
         sheet.Regions.Add(new SheetRegion("Revisions", RightX, y0, ColW, rowH * 4));
     }
@@ -652,11 +803,11 @@ public static class DrawingSheetLayout
         double x0 = RightX, w = ColW;
         b.Rect(x0, y0, w, h, null, SheetColor.White, "titleblock");
         double y = y0;
-        b.Field(x0, y, w, 10, "PROJECT", i.ProjectName);
+        FitField(b, x0, y, w, 10, "PROJECT", i.ProjectName);
         y += 10;
-        b.Field(x0, y, 96, 10, "TUNNEL / STRUCTURE", i.TunnelName);
-        b.Field(x0 + 96, y, 45, 10, "CHAINAGE", i.Chainage);
-        b.Field(x0 + 141, y, w - 141, 10, "CUT METHOD", BlastDesignMethodCatalog.DisplayCut(design.CutMethodUsed));
+        FitField(b, x0, y, 96, 10, "TUNNEL / STRUCTURE", i.TunnelName);
+        FitField(b, x0 + 96, y, 45, 10, "CHAINAGE", i.Chainage);
+        FitField(b, x0 + 141, y, w - 141, 10, "CUT METHOD", BlastDesignMethodCatalog.DisplayCut(design.CutMethodUsed));
         y += 10;
         b.Rect(x0, y, w, 14, Rule);
         b.Text(x0 + 1.5, y + 3.6, "DRAWING TITLE", HSmall, false, SheetTextAnchor.Start);
@@ -667,13 +818,15 @@ public static class DrawingSheetLayout
         string[] l4 = ["DRAWING NO.", "REV.", "SCALE", "SHEET", "DATE"];
         string[] v4 = [i.DrawingNo, i.Revision, scaleText, "1 of 1", i.DesignDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)];
         double x = x0;
-        for (int c = 0; c < cw.Length; c++) { b.Field(x, y, cw[c], 10, l4[c], v4[c]); x += cw[c]; }
+        for (int c = 0; c < cw.Length; c++) { FitField(b, x, y, cw[c], 10, l4[c], v4[c]); x += cw[c]; }
         y += 10;
         double[] cw5 = [44, 44, 44, ColW - 132];
         string[] l5 = ["PREPARED BY", "CHECKED BY", "APPROVED BY", "UNITS / STATUS"];
-        string[] v5 = [i.PreparedBy, i.CheckedBy, DesignApproval.ApproverText(design), "m / kg / ms - " + DesignApproval.ShortStatus(design)];
+        // UI-58: units go on the label line so the status ("Draft - manual edits") keeps its full size and is never cut.
+        string[] v5 = [i.PreparedBy, i.CheckedBy, DesignApproval.ApproverText(design), DesignApproval.ShortStatus(design)];
         x = x0;
-        for (int c = 0; c < cw5.Length; c++) { b.Field(x, y, cw5[c], 10, l5[c], v5[c]); x += cw5[c]; }
+        for (int c = 0; c < cw5.Length; c++) { FitField(b, x, y, cw5[c], 10, l5[c], v5[c]); x += cw5[c]; }
+        b.Text(x - 1.5, y + 3.6, "m / kg / ms", HMicro, false, SheetTextAnchor.End);
         b.Rect(x0, y0, w, h, Border, null, "titleblock-frame");
         sheet.Regions.Add(new SheetRegion("TitleBlock", x0, y0, w, h));
     }

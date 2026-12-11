@@ -1600,30 +1600,12 @@ public static class DxfExporter
         ExportGeometry g = ExportGeometry.Compute(design.Input);
         List<ConstructionEntity> construction = constructionEntities.ToList();
         List<string> header = [];
-        List<string> e = []; // face view
+        List<string> e; // face view
         header.Add(Text("TITLE_BLOCK", 0, 0.38, 0.22, $"{Branding.ProductName.ToUpperInvariant()} - BLAST DESIGN DRAWING"));
         header.Add(Text("SUMMARY", 0, 0.16, 0.12, $"{design.Input.ProjectName} | {design.Input.TunnelName} | {design.Input.Chainage}"));
-        header.Add(Text("SUMMARY", 0, 0, 0.10, $"Drawing {design.Input.DrawingNo} Rev {design.Input.Revision} | Status: {DesignApproval.StatusText(design)} | Face centre XYZ {F(design.Input.FaceCenterX())}, {F(design.Input.FaceCenterY())}, {F(design.Input.FaceCenterZ())}"));
-        AddOutline(e, g);
-        e.Add(Line("CENTERLINE", 0, -0.2, 0, g.Height + 0.2));
-        AddSectionCutPlaneMarkers(e, g);
-        AddAxisMarker(e, g);
-        AddConstructionEntities(e, construction);
-        AddZoneConnectionLines(e, design);
-        AddZoneCallouts(e, design);
-        AddDelaySequenceOverlay(e, design);
-        foreach (BlastHole h in design.Pattern.Holes)
-        {
-            string layer = h.Group.ToString().ToUpperInvariant();
-            double radius = h.Group == HoleGroupType.Empty ? h.Diameter / 2000.0 : h.Diameter / 2600.0;
-            e.Add(Circle(layer, h.X, h.Y, radius));
-            string chargeId = string.IsNullOrWhiteSpace(h.ChargeCombinationId) ? "" : $" {h.ChargeCombinationId}";
-            e.Add(Text("LABELS", h.X + radius + 0.03, h.Y + radius + 0.03, 0.085, $"{h.HoleId}{chargeId}"));
-            if (!h.IsEmpty)
-            {
-                e.Add(Text("DELAY_LABELS", h.X + radius + 0.03, h.Y - radius - 0.09, 0.08, DelayReviewCsvExporter.FormatDetonatorLabel(h)));
-            }
-        }
+        header.Add(Text("SUMMARY", 0, 0, 0.10, $"Drawing {design.Input.DrawingNo} Rev {design.Input.Revision} | Status: {DesignApproval.StatusText(design)}"));
+        e = BuildFace(design, g, construction);
+        List<string> cutDetail = BuildCutDetail(design);
         List<string> summary = [];
         double x = 0;
         double y = 0;
@@ -1643,6 +1625,7 @@ public static class DxfExporter
             $"Checked: {design.Input.CheckedBy}",
             $"Approved: {DesignApproval.ApproverText(design)}",
             $"Status: {DesignApproval.StatusText(design)}",
+            $"Face centre E / N / RL: {F(design.Input.FaceCenterX(), 3)}, {F(design.Input.FaceCenterY(), 3)}, {F(design.Input.FaceCenterZ(), 3)}",
             $"Method: {design.Input.BlastDesignMethod}",
             $"Method supports: {BlastDesignMethodCatalog.SupportedCutsText(design.Input.BlastDesignMethod)}",
             $"Cut: {BlastDesignMethodCatalog.DisplayCut(design.CutMethodUsed)}",
@@ -1667,9 +1650,6 @@ public static class DxfExporter
         AddBlastParameterTable(parameters, design, 0, 0);
         List<string> delays = [];
         AddDelayTable(delays, design, 0, 0);
-        AddScaleBar(e, -g.Radius, -0.75);
-        AddDimensionLines(e, g, design);
-        AddWatermark(e, design, g);
         List<string> notes = [];
         AddEngineeringNotes(notes, design, 0, 0);
         List<string> status = [];
@@ -1692,13 +1672,15 @@ public static class DxfExporter
         List<(string Name, List<string> Ents)> placed = [];
         DxfBox faceBox = Measure(e)!.Value;
         placed.Add(("FACE", e));
+        double headerTextWidth = header.Select(t => Measure([t])!.Value.Width).Max();
+        AddStampBox(header, design, headerTextWidth * 1.25 + 0.5);
         List<string> headerPlaced = PlaceBottomLeft(header, faceBox.MinX, faceBox.MaxY + gap);
         placed.Add(("HEADER", headerPlaced));
 
-        double colX = faceBox.MaxX + gap, colTop = faceBox.MaxY, colY = colTop, colW = 0;
+        double colX = faceBox.MaxX + 2 * gap, colTop = faceBox.MaxY, colY = colTop, colW = 0;
         double colLimit = Math.Max(faceBox.MaxY - faceBox.MinY, 7.0);
         DxfBox? rightZone = null;
-        foreach ((string Name, List<string> Ents) block in new[] { ("SUMMARY", summary), ("LEGEND", legend), ("BLAST_PARAMETERS", parameters), ("DELAYS", delays) })
+        foreach ((string Name, List<string> Ents) block in new[] { ("SUMMARY", summary), ("CUT_DETAIL", cutDetail), ("LEGEND", legend), ("BLAST_PARAMETERS", parameters), ("DELAYS", delays) })
         {
             DxfBox? m = Measure(block.Ents);
             if (m is null) continue;
@@ -1889,27 +1871,18 @@ public static class DxfExporter
         }
     }
 
-    private static void AddWatermark(List<string> e, BlastDesign design, ExportGeometry g)
-    {
-        string stamp = OutputStamp.Watermark(design);
-        if (stamp.Length == 0) return;
-        double angle = Math.PI / 6, length = Math.Max(2.4, g.Width * 1.05);
-        double height = length / (stamp.Length * 0.9);
-        double cx = 0, cy = g.Height / 2;
-        double x0 = cx - length / 2 * Math.Cos(angle), y0 = cy - length / 2 * Math.Sin(angle);
-        e.Add(Text("STAMP", x0, y0, height, stamp) + $"\r\n50\r\n{F(angle * 180 / Math.PI, 1)}");
-    }
-
     private static void AddLayerTable(List<string> e)
     {
         e.AddRange(new[] { "0","SECTION","2","TABLES" });
         e.AddRange(new[]
         {
-            "0","TABLE","2","LTYPE","70","1",
+            "0","TABLE","2","LTYPE","70","3",
             "0","LTYPE","2","CONTINUOUS","70","0","3","Solid line","72","65","73","0","40","0.0",
+            "0","LTYPE","2","DASHED","70","0","3","Dashed","72","65","73","2","40","0.15","49","0.1","49","-0.05",
+            "0","LTYPE","2","CENTER","70","0","3","Chain","72","65","73","4","40","0.45","49","0.3","49","-0.05","49","0.05","49","-0.05",
             "0","ENDTAB"
         });
-        e.AddRange(new[] { "0","TABLE","2","LAYER","70","22" });
+        e.AddRange(new[] { "0","TABLE","2","LAYER","70","29" });
         AddLayer(e, "FRAME", 7);
         AddLayer(e, "TITLE_BLOCK", 7);
         AddLayer(e, "OUTLINE", 6);
@@ -1931,7 +1904,14 @@ public static class DxfExporter
         AddLayer(e, "CONSTRUCTION", 160);
         AddLayer(e, "SECTION_VIEW", 3);
         AddLayer(e, "SECTION_CUT", 4);
+        AddLayer(e, "SECTION_STEMMING", 8);
+        AddLayer(e, "SECTION_CHARGE", 1);
+        AddLayer(e, "SECTION_FACE", 7);
+        AddLayer(e, "SECTION_OUTLINE", 6);
+        AddLayer(e, "SECTION_ADVANCE", 2);
+        AddLayer(e, "SECTION_DIM", 5);
         AddLayer(e, "STAMP", 1);
+        AddLayer(e, "DETAIL", 6);
         e.AddRange(new[] { "0","ENDTAB","0","ENDSEC" });
     }
 
@@ -1983,15 +1963,6 @@ public static class DxfExporter
     {
         e.Add(Text("TITLE_BLOCK", labelX, y, 0.065, label + ":"));
         e.Add(Text("TITLE_BLOCK", valueX, y, 0.065, string.IsNullOrWhiteSpace(value) ? "-" : value));
-    }
-
-    private static void AddAxisMarker(List<string> e, ExportGeometry g)
-    {
-        double y = g.Height + 0.55;
-        e.Add(Line("CENTERLINE", -0.35, y, 0.35, y));
-        e.Add(Line("CENTERLINE", 0.35, y, 0.25, y + 0.07));
-        e.Add(Line("CENTERLINE", 0.35, y, 0.25, y - 0.07));
-        e.Add(Text("CENTERLINE", -0.32, y + 0.10, 0.075, "Tunnel axis / advance direction"));
     }
 
     private static void AddScaleBar(List<string> e, double x, double y)
@@ -2149,34 +2120,597 @@ public static class DxfExporter
         }
     }
 
-    /// <summary>BURN CUT / V-CUT / CONTOUR / LIFTERS callout text on the ZONE_LINES layer,
-    /// mirroring BlastCanvasControl.DrawZoneCallouts so the printed sheet and DXF agree.
-    private static void AddZoneCallouts(List<string> e, BlastDesign design)
+    // ---- collision-free drawing helpers ---------------------------------------------------------------
+
+    /// <summary>Boxes already taken on a drawing (text, hole circles, dimension lines) for greedy label placement.</summary>
+    private sealed class Occupancy
     {
-        string cutLabel = design.CutMethodUsed == CutMethod.Wedge ? "V-CUT / WEDGE" : "BURN CUT";
-        (HoleGroupType Group, string Label, double DirX, double DirY)[] callouts =
-        [
-            (HoleGroupType.Cut,       cutLabel,                   -1.0,  0.0),
-            (HoleGroupType.Empty,     "EMPTY / RELIEF HOLES",     -1.0,  0.6),
-            (HoleGroupType.Stoping,   "STOPING HOLES",             1.0,  0.0),
-            (HoleGroupType.Auxiliary, "LINE CONTOUR (2ND ROW)",   -1.0,  1.0),
-            (HoleGroupType.Contour,   "BLASTING CONTOUR",          0.0,  1.0),
-            (HoleGroupType.Lifter,    "LIFTER HOLES",              0.0, -1.0),
-        ];
+        private readonly List<DxfBox> _boxes = [];
+        public void Add(DxfBox b) => _boxes.Add(b);
+        public double MinY => _boxes.Count == 0 ? 0 : _boxes.Min(b => b.MinY);
 
-        foreach (var (group, label, dirX, dirY) in callouts)
+        /// <summary>Summed overlap area of <paramref name="b"/> (grown by <paramref name="pad"/>) with every taken box.</summary>
+        public double Overlap(DxfBox b, double pad = 0.015)
         {
-            List<BlastHole> holes = [.. design.Pattern.Holes.Where(h => h.Group == group)];
-            if (holes.Count == 0) continue;
-
-            double norm = Math.Sqrt(dirX * dirX + dirY * dirY);
-            double ndx = dirX / norm, ndy = dirY / norm;
-            BlastHole anchor = holes.MaxBy(h => h.X * ndx + h.Y * ndy)!;
-            double lx = anchor.X + ndx * 0.9;
-            double ly = anchor.Y + ndy * 0.9;
-            e.Add(Line("ZONE_LINES", anchor.X, anchor.Y, lx, ly));
-            e.Add(Text("ZONE_LINES", lx, ly, 0.09, label));
+            double sum = 0;
+            foreach (DxfBox o in _boxes)
+            {
+                double w = Math.Min(b.MaxX + pad, o.MaxX) - Math.Max(b.MinX - pad, o.MinX);
+                double h = Math.Min(b.MaxY + pad, o.MaxY) - Math.Max(b.MinY - pad, o.MinY);
+                if (w > 0 && h > 0) sum += w * h;
+            }
+            return sum;
         }
+    }
+
+    private readonly record struct LabelHole(BlastHole Hole, double X, double Y, double R);
+
+    /// <summary>Placement width: 0.85 x h per character, deliberately wider than the 0.7 x h that <see cref="Measure"/>
+    /// and the layout test assume, so that wide fonts (and viewers that do not use a CAD font) still stay clear.</summary>
+    private static double PlaceWidth(double size, string text) => 0.85 * size * text.Length;
+
+    /// <summary>Text box from -0.25 h to h vertically, PlaceWidth horizontally.</summary>
+    private static DxfBox TextBox(double x, double y, double size, string text) =>
+        new(x, y - 0.25 * size, x + PlaceWidth(size, text), y + size);
+
+    private static DxfBox LineBox(double x1, double y1, double x2, double y2, double pad = 0.01) =>
+        new(Math.Min(x1, x2) - pad, Math.Min(y1, y2) - pad, Math.Max(x1, x2) + pad, Math.Max(y1, y2) + pad);
+
+    private static void AddText(List<string> e, Occupancy occ, string layer, double x, double y, double size, string text)
+    {
+        e.Add(Text(layer, x, y, size, text));
+        occ.Add(TextBox(x, y, size, text));
+    }
+
+    /// <summary>A leader line whose length is registered as a chain of small boxes so that labels keep clear of it.</summary>
+    private static void AddLeader(List<string> e, Occupancy occ, string layer, double x1, double y1, double x2, double y2)
+    {
+        e.Add(Line(layer, x1, y1, x2, y2));
+        double len = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        int n = Math.Max(1, (int)Math.Ceiling(len / 0.06));
+        for (int i = 0; i <= n; i++)
+        {
+            double x = x1 + (x2 - x1) * i / n, y = y1 + (y2 - y1) * i / n;
+            occ.Add(new DxfBox(x - 0.01, y - 0.01, x + 0.01, y + 0.01));
+        }
+    }
+
+    private static void AddCircleBox(List<string> e, Occupancy occ, string layer, double x, double y, double r)
+    {
+        e.Add(Circle(layer, x, y, r));
+        occ.Add(new DxfBox(x - r, y - r, x + r, y + r));
+    }
+
+    /// <summary>Greedy label placer: for each hole (densest first) tries the id line with the delay label under it at
+    /// eight positions around the hole, moving outward in steps, and keeps the first one that is clear of every taken
+    /// box. If nothing is clear the least-overlapping candidate wins. Deterministic.</summary>
+    private static void PlaceHoleLabels(List<string> e, Occupancy occ, IReadOnlyList<LabelHole> holes, double idSize, double delaySize)
+    {
+        double delayDy = 0.25 * idSize + delaySize + 0.012;
+        double densityRadius = 7 * idSize;
+        double[] extra = [0, 0.06, 0.12, 0.2, 0.3, 0.42];
+        List<(LabelHole H, int Index, int Density)> order = holes
+            .Select((h, i) => (H: h, Index: i, Density: holes.Count(o => !ReferenceEquals(o.Hole, h.Hole) && Math.Sqrt(Math.Pow(o.X - h.X, 2) + Math.Pow(o.Y - h.Y, 2)) < densityRadius)))
+            .OrderByDescending(t => t.Density).ThenBy(t => t.Index).ToList();
+        foreach ((LabelHole lh, _, _) in order)
+        {
+            BlastHole h = lh.Hole;
+            string chargeId = string.IsNullOrWhiteSpace(h.ChargeCombinationId) ? "" : $" {h.ChargeCombinationId}";
+            string id = $"{h.HoleId}{chargeId}";
+            string? delay = h.IsEmpty ? null : DelayReviewCsvExporter.FormatDetonatorLabel(h);
+            double w = Math.Max(PlaceWidth(idSize, id), delay is null ? 0 : PlaceWidth(delaySize, delay));
+            double top = idSize;
+            double bottom = delay is null ? -0.25 * idSize : -(delayDy + 0.25 * delaySize);
+            double bestX = 0, bestY = 0, bestOv = double.MaxValue;
+            bool found = false;
+            foreach (double d in extra)
+            {
+                double rr = lh.R + 0.02 + d;
+                for (int dir = 0; dir < 8 && !found; dir++)
+                {
+                    (double x, double y) = dir switch
+                    {
+                        0 => (lh.X + rr, lh.Y + 0.01 - bottom),
+                        1 => (lh.X - rr - w, lh.Y + 0.01 - bottom),
+                        2 => (lh.X + rr, lh.Y - 0.01 - top),
+                        3 => (lh.X - rr - w, lh.Y - 0.01 - top),
+                        4 => (lh.X + rr + 0.02, lh.Y - (top + bottom) / 2),
+                        5 => (lh.X - rr - 0.02 - w, lh.Y - (top + bottom) / 2),
+                        6 => (lh.X - w / 2, lh.Y + rr - bottom),
+                        _ => (lh.X - w / 2, lh.Y - rr - top)
+                    };
+                    double ov = occ.Overlap(TextBox(x, y, idSize, id)) + (delay is null ? 0 : occ.Overlap(TextBox(x, y - delayDy, delaySize, delay)));
+                    if (ov < bestOv) { bestOv = ov; bestX = x; bestY = y; }
+                    if (ov <= 0) found = true;
+                }
+                if (found) break;
+            }
+            AddText(e, occ, "LABELS", bestX, bestY, idSize, id);
+            if (delay is not null) AddText(e, occ, "DELAY_LABELS", bestX, bestY - delayDy, delaySize, delay);
+        }
+    }
+
+    /// <summary>Puts a text next to an anchor point at the first clear spot of a widening ring of candidates.</summary>
+    private static (double X, double Y) PlaceNearPoint(List<string> e, Occupancy occ, string layer, double ax, double ay, double size, string text)
+    {
+        double w = PlaceWidth(size, text);
+        double bestX = ax, bestY = ay, bestOv = double.MaxValue;
+        foreach (double d in new[] { 0.05, 0.12, 0.2, 0.3, 0.45, 0.65, 0.9 })
+        {
+            foreach ((double x, double y) in new[]
+            {
+                (ax + d, ay + d), (ax - d - w, ay + d), (ax + d, ay - d - size), (ax - d - w, ay - d - size),
+                (ax - w / 2, ay + d), (ax - w / 2, ay - d - size)
+            })
+            {
+                double ov = occ.Overlap(TextBox(x, y, size, text));
+                if (ov < bestOv) { bestOv = ov; bestX = x; bestY = y; }
+                if (ov <= 0) goto done;
+            }
+        }
+        done:
+        AddText(e, occ, layer, bestX, bestY, size, text);
+        return (bestX, bestY);
+    }
+
+    /// <summary>Puts a text at (cx centred, y0) and walks it up or down in steps until it is clear.</summary>
+    private static void PlaceStepped(List<string> e, Occupancy occ, string layer, double cx, double y0, double step, double size, string text)
+    {
+        double w = PlaceWidth(size, text);
+        double bestY = y0, bestOv = double.MaxValue;
+        for (int i = 0; i < 40; i++)
+        {
+            double y = y0 + i * step;
+            double ov = occ.Overlap(TextBox(cx - w / 2, y, size, text));
+            if (ov < bestOv) { bestOv = ov; bestY = y; }
+            if (ov <= 0) break;
+        }
+        AddText(e, occ, layer, cx - w / 2, bestY, size, text);
+    }
+
+    private static void AddDashedLine(List<string> e, string layer, double x1, double y1, double x2, double y2, double dash = 0.08, double gap = 0.05)
+    {
+        double len = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        if (len < 1e-9) return;
+        double ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+        for (double t = 0; t < len; t += dash + gap)
+        {
+            double t2 = Math.Min(len, t + dash);
+            e.Add(Line(layer, x1 + ux * t, y1 + uy * t, x1 + ux * t2, y1 + uy * t2));
+        }
+    }
+
+    private static void AddDashedRect(List<string> e, string layer, DxfBox b)
+    {
+        AddDashedLine(e, layer, b.MinX, b.MinY, b.MaxX, b.MinY);
+        AddDashedLine(e, layer, b.MaxX, b.MinY, b.MaxX, b.MaxY);
+        AddDashedLine(e, layer, b.MaxX, b.MaxY, b.MinX, b.MaxY);
+        AddDashedLine(e, layer, b.MinX, b.MaxY, b.MinX, b.MinY);
+    }
+
+    private static double HoleRadius(BlastHole h) => h.Group == HoleGroupType.Empty ? h.Diameter / 2000.0 : h.Diameter / 2600.0;
+
+    /// <summary>The face view: outline, holes, labels, callouts, dimensions, scale bar and notes, laid out so that no
+    /// text overlaps another text or a hole. Cut and relief holes carry no labels here (see DETAIL A).</summary>
+    private static List<string> BuildFace(BlastDesign design, ExportGeometry g, List<ConstructionEntity> construction)
+    {
+        List<string> e = [];
+        Occupancy occ = new();
+        double minX = g.Outline.Count > 0 ? g.Outline.Min(p => p.X) : -g.Width / 2.0;
+        double maxX = g.Outline.Count > 0 ? g.Outline.Max(p => p.X) : g.Width / 2.0;
+        double halfW = g.Width / 2.0;
+        List<BlastHole> holes = design.Pattern.Holes.ToList();
+
+        AddOutline(e, g);
+        for (int i = 0; i + 1 < g.Outline.Count; i++) occ.Add(LineBox(g.Outline[i].X, g.Outline[i].Y, g.Outline[i + 1].X, g.Outline[i + 1].Y, 0.005));
+        e.Add(Line("CENTERLINE", 0, g.FloorY - 0.2, 0, g.CrownY + 0.2));
+        foreach (BlastHole h in holes) AddCircleBox(e, occ, h.Group.ToString().ToUpperInvariant(), h.X, h.Y, HoleRadius(h));
+        AddConstructionEntities(e, construction);
+        AddZoneConnectionLines(e, design);
+
+        AddSectionCutPlaneMarkers(e, g, occ);
+        double hDimX = halfW + 0.46;
+        double chainX = minX - 0.3;
+        AddPrimaryDimensions(e, g, design, occ, hDimX, chainX);
+
+        // Floating dimension lines (their texts are placed after the hole labels).
+        (BlastHole A, BlastHole B)? roof = RoofPair(design);
+        if (roof is { } rp)
+        {
+            e.Add(Line("DIMENSIONS", rp.A.X, rp.A.Y, rp.B.X, rp.B.Y));
+        }
+        (BlastHole A, BlastHole B)? lifter = LifterPair(design);
+        if (lifter is { } lp)
+        {
+            e.Add(Line("DIMENSIONS", lp.A.X, lp.A.Y - 0.10, lp.B.X, lp.B.Y - 0.10));
+            occ.Add(LineBox(lp.A.X, lp.A.Y - 0.10, lp.B.X, lp.B.Y - 0.10));
+        }
+
+        // DETAIL A: dashed box around the cut region, tag outside it.
+        List<BlastHole> cutHoles = holes.Where(h => h.Group is HoleGroupType.Cut or HoleGroupType.Empty).ToList();
+        DxfBox? cutBox = null;
+        if (cutHoles.Count > 0)
+        {
+            DxfBox cb = CutRegion(cutHoles);
+            cutBox = cb;
+            AddDashedRect(e, "DETAIL", cb);
+            occ.Add(LineBox(cb.MinX, cb.MinY, cb.MaxX, cb.MinY));
+            occ.Add(LineBox(cb.MinX, cb.MaxY, cb.MaxX, cb.MaxY));
+            occ.Add(LineBox(cb.MinX, cb.MinY, cb.MinX, cb.MaxY));
+            occ.Add(LineBox(cb.MaxX, cb.MinY, cb.MaxX, cb.MaxY));
+            const string tag = "DETAIL A";
+            const double ts = 0.09;
+            double tw = PlaceWidth(ts, tag);
+            double bestX = cb.MinX, bestY = cb.MaxY + 0.04, bestOv = double.MaxValue;
+            foreach (double d in new[] { 0.04, 0.12, 0.22, 0.34 })
+            {
+                foreach ((double x, double y) in new[]
+                {
+                    (cb.MinX, cb.MaxY + d), (cb.MaxX - tw, cb.MaxY + d), (cb.MinX, cb.MinY - d - ts), (cb.MaxX - tw, cb.MinY - d - ts),
+                    (cb.MaxX + d, cb.MaxY - ts), (cb.MinX - d - tw, cb.MaxY - ts)
+                })
+                {
+                    double ov = occ.Overlap(TextBox(x, y, ts, tag));
+                    if (ov < bestOv) { bestOv = ov; bestX = x; bestY = y; }
+                    if (ov <= 0) goto tagDone;
+                }
+            }
+            tagDone:
+            AddText(e, occ, "DETAIL", bestX, bestY, ts, tag);
+        }
+
+        AddSideCallouts(e, occ, design, cutBox, chainX - 0.35, hDimX + 0.95);
+
+        // Hole labels (everything except the cut region).
+        List<LabelHole> labelled = holes.Where(h => h.Group is not (HoleGroupType.Cut or HoleGroupType.Empty))
+            .Select(h => new LabelHole(h, h.X, h.Y, HoleRadius(h))).ToList();
+        PlaceHoleLabels(e, occ, labelled, 0.085, 0.08);
+
+        if (roof is { } r)
+        {
+            PlaceStepped(e, occ, "DIMENSIONS", (r.A.X + r.B.X) / 2.0, Math.Max(r.A.Y, r.B.Y) + 0.10, 0.05, 0.08, $"S = {HoleDistance(r.A, r.B) * 1000:F0} TYP");
+        }
+        if (lifter is { } l)
+        {
+            string lifterText = $"LIFTER S = {HoleDistance(l.A, l.B) * 1000:F0} TYP";
+            double lifterCx = (l.A.X + l.B.X) / 2.0;
+            // Keep the text off the centreline and the V-V handle when the dimensioned pair straddles the axis.
+            if (Math.Min(l.A.X, l.B.X) < 0 && Math.Max(l.A.X, l.B.X) > 0) lifterCx = 0.12 + PlaceWidth(0.08, lifterText) / 2.0;
+            PlaceStepped(e, occ, "DIMENSIONS", lifterCx, Math.Min(l.A.Y, l.B.Y) - 0.20, -0.05, 0.08, lifterText);
+        }
+
+
+
+        AddLifterCallout(e, occ, design);
+
+        // Below the face: scale bar, then the drilled-length note.
+        double barY = occ.MinY - 0.45;
+        AddScaleBar(e, minX, barY);
+        int drilledMm = (int)Math.Round(design.Pattern.Holes.Where(h => !h.IsEmpty).DefaultIfEmpty().Max(h => h?.Length ?? 0) * 1000);
+        e.Add(Text("DIMENSIONS", minX, barY - 0.42, 0.08,
+            $"DRILLED LENGTH = {drilledMm}; ADVANCE = {design.Input.Advance * 1000:F0}; LOOKOUT = {design.Input.LookoutAngle:0.#} DEG"));
+        return e;
+    }
+
+    private static DxfBox CutRegion(IReadOnlyList<BlastHole> cutHoles)
+    {
+        const double margin = 0.15;
+        return new DxfBox(
+            cutHoles.Min(h => h.X - HoleRadius(h)) - margin, cutHoles.Min(h => h.Y - HoleRadius(h)) - margin,
+            cutHoles.Max(h => h.X + HoleRadius(h)) + margin, cutHoles.Max(h => h.Y + HoleRadius(h)) + margin);
+    }
+
+    private static (BlastHole A, BlastHole B)? RoofPair(BlastDesign design)
+    {
+        List<BlastHole> crownContour = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Contour)
+            .OrderByDescending(h => h.Y).Take(5).OrderBy(h => h.X).ToList();
+        if (crownContour.Count < 2) return null;
+        return crownContour.Zip(crownContour.Skip(1), (a, b) => (A: a, B: b))
+            .OrderBy(pair => Math.Abs((pair.A.X + pair.B.X) / 2.0)).First();
+    }
+
+    private static (BlastHole A, BlastHole B)? LifterPair(BlastDesign design)
+    {
+        List<BlastHole> lifters = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Lifter).OrderBy(h => h.X).ToList();
+        if (lifters.Count < 2) return null;
+        int middle = Math.Max(0, lifters.Count / 2 - 1);
+        return (lifters[middle], lifters[Math.Min(lifters.Count - 1, middle + 1)]);
+    }
+
+    /// <summary>Left-most x of the profile outline at height y.</summary>
+    private static double OutlineLeftX(ExportGeometry g, double y)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i + 1 < g.Outline.Count; i++)
+        {
+            ProfilePoint a = g.Outline[i], b = g.Outline[i + 1];
+            if (Math.Abs(b.Y - a.Y) < 1e-9 || y < Math.Min(a.Y, b.Y) || y > Math.Max(a.Y, b.Y)) continue;
+            best = Math.Min(best, a.X + (y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+        }
+        return best == double.MaxValue ? 0.0 : best;
+    }
+
+    /// <summary>W and H dimensions, the axis marker above the W dimension, and the row-spacing chain on the left of the profile.</summary>
+    private static void AddPrimaryDimensions(List<string> e, ExportGeometry g, BlastDesign design, Occupancy occ, double hDimX, double chainX)
+    {
+        double halfW = g.Width / 2.0;
+        const double gap = 0.06;
+        const double ext = 0.05;
+        const double tick = 0.04;
+        const double dimOffset = 0.46;
+
+        double wDimY = g.CrownY + dimOffset;
+        e.Add(Line("DIMENSIONS", -halfW, wDimY, halfW, wDimY));
+        e.Add(Line("DIMENSIONS", -halfW, g.CrownY + gap, -halfW, wDimY + ext));
+        e.Add(Line("DIMENSIONS", halfW, g.CrownY + gap, halfW, wDimY + ext));
+        e.Add(Line("DIMENSIONS", -halfW, wDimY - tick, -halfW, wDimY + tick));
+        e.Add(Line("DIMENSIONS", halfW, wDimY - tick, halfW, wDimY + tick));
+        occ.Add(LineBox(-halfW, wDimY, halfW, wDimY));
+        string widthText = $"W = {(int)Math.Round(g.Width * 1000)} mm";
+        AddText(e, occ, "DIMENSIONS", -PlaceWidth(0.09, widthText) / 2.0, wDimY + 0.04, 0.09, widthText);
+
+        // Axis marker above the W dimension.
+        double axisY = wDimY + 0.40;
+        e.Add(Line("CENTERLINE", -0.35, axisY, 0.35, axisY));
+        e.Add(Line("CENTERLINE", 0.35, axisY, 0.25, axisY + 0.07));
+        e.Add(Line("CENTERLINE", 0.35, axisY, 0.25, axisY - 0.07));
+        const string axisText = "Tunnel axis / advance direction";
+        AddText(e, occ, "CENTERLINE", -PlaceWidth(0.075, axisText) / 2.0, axisY + 0.12, 0.075, axisText);
+
+        // Height dimension to the right of the tunnel.
+        e.Add(Line("DIMENSIONS", hDimX, g.FloorY, hDimX, g.CrownY));
+        e.Add(Line("DIMENSIONS", halfW + gap, g.FloorY, hDimX + ext, g.FloorY));
+        e.Add(Line("DIMENSIONS", halfW + gap, g.CrownY, hDimX + ext, g.CrownY));
+        e.Add(Line("DIMENSIONS", hDimX - tick, g.FloorY, hDimX + tick, g.FloorY));
+        e.Add(Line("DIMENSIONS", hDimX - tick, g.CrownY, hDimX + tick, g.CrownY));
+        occ.Add(LineBox(hDimX, g.FloorY, hDimX, g.CrownY));
+        AddText(e, occ, "DIMENSIONS", hDimX + 0.06, (g.FloorY + g.CrownY) / 2.0, 0.09, $"H = {(int)Math.Round(g.Height * 1000)} mm");
+
+        // Row-spacing chain through the crown levels, drawn on the left of the profile with extension lines.
+        List<double> levels = design.Pattern.Holes
+            .Where(h => h.Group == HoleGroupType.Contour || h.ProductionRingIndex >= 0)
+            .GroupBy(h => h.Group == HoleGroupType.Contour ? -1 : h.ProductionRingIndex)
+            .Select(group => group.Max(h => h.Y))
+            .OrderByDescending(value => value)
+            .ToList();
+        BlastHole? topCut = design.Pattern.Holes.Where(h => h.Group is HoleGroupType.Cut or HoleGroupType.Empty)
+            .OrderByDescending(h => h.Y).FirstOrDefault();
+        if (topCut is not null) levels.Add(topCut.Y);
+        levels = levels.DistinctBy(value => Math.Round(value, 2)).OrderByDescending(value => value).ToList();
+        if (levels.Count < 2) return;
+        e.Add(Line("DIMENSIONS", chainX, levels[0], chainX, levels[^1]));
+        occ.Add(LineBox(chainX, levels[0], chainX, levels[^1], 0.02));
+        const string caption = "ROW SPACING";
+        AddText(e, occ, "DIMENSIONS", chainX - PlaceWidth(0.06, caption) + 0.1, levels[0] + 0.10, 0.06, caption);
+        foreach (double level in levels)
+        {
+            e.Add(Line("DIMENSIONS", chainX - tick, level, chainX + tick, level));
+            double wallX = OutlineLeftX(g, level);
+            if (wallX > chainX + 0.1) AddDashedLine(e, "DIMENSIONS", chainX + tick, level, wallX, level, 0.04, 0.05);
+        }
+        for (int index = 1; index < levels.Count; index++)
+        {
+            double upper = levels[index - 1], lower = levels[index];
+            string t = $"{Math.Abs(upper - lower) * 1000:F0}";
+            AddText(e, occ, "DIMENSIONS", chainX - 0.06 - PlaceWidth(0.07, t), (upper + lower) / 2.0 - 0.03, 0.07, t);
+        }
+    }
+
+    /// <summary>Zone callouts: text outside the profile (left, right or below) with a leader to a point in the zone,
+    /// staggered so that the texts never touch each other or any other text. Mirrors BlastCanvasControl.DrawZoneCallouts.</summary>
+    private static void AddSideCallouts(List<string> e, Occupancy occ, BlastDesign design, DxfBox? cutBox, double leftEdge, double rightX)
+    {
+        const double size = 0.09;
+        string cutLabel = design.CutMethodUsed == CutMethod.Wedge ? "V-CUT / WEDGE" : "BURN CUT";
+        List<BlastHole> all = design.Pattern.Holes.ToList();
+        BlastHole? Pick(HoleGroupType group, Func<BlastHole, double> key) => all.Where(h => h.Group == group).OrderByDescending(key).FirstOrDefault();
+
+        // (label, side: -1 left / +1 right, target x, target y, preferred text y)
+        List<(string Label, int Side, double TX, double TY)> items = [];
+        if (cutBox is { } cb)
+        {
+            items.Add((cutLabel, -1, cb.MinX, cb.MinY + 0.25 * (cb.MaxY - cb.MinY)));
+        }
+        if (Pick(HoleGroupType.Empty, h => -h.X) is { } empty) items.Add(("EMPTY / RELIEF HOLES", -1, empty.X - HoleRadius(empty), empty.Y));
+        if (Pick(HoleGroupType.Auxiliary, h => -h.X + 0.001 * h.Y) is { } aux) items.Add(("LINE CONTOUR (2ND ROW)", -1, aux.X - HoleRadius(aux), aux.Y));
+        if (Pick(HoleGroupType.Contour, h => h.X + h.Y) is { } contour) items.Add(("BLASTING CONTOUR", 1, contour.X + HoleRadius(contour), contour.Y));
+        if (Pick(HoleGroupType.Stoping, h => h.X) is { } stoping) items.Add(("STOPING HOLES", 1, stoping.X + HoleRadius(stoping), stoping.Y));
+
+        foreach ((string label, int side, double tx, double ty) in items.OrderBy(i => i.TY))
+        {
+            double w = PlaceWidth(size, label);
+            double x = side < 0 ? leftEdge - w : rightX;
+            double bestY = ty - size / 2, bestOv = double.MaxValue;
+            for (int i = 0; i < 60; i++)
+            {
+                double y = ty - size / 2 + (i % 2 == 0 ? 1 : -1) * ((i + 1) / 2) * 0.13;
+                double ov = occ.Overlap(TextBox(x, y, size, label));
+                if (ov < bestOv) { bestOv = ov; bestY = y; }
+                if (ov <= 0) break;
+            }
+            AddText(e, occ, "ZONE_LINES", x, bestY, size, label);
+            AddLeader(e, occ, "ZONE_LINES", side < 0 ? x + w + 0.04 : x - 0.04, bestY + size / 2, tx, ty);
+        }
+    }
+
+    /// <summary>Lifter callout below the face, with a vertical leader from a lifter hole whose way down is clear.</summary>
+    private static void AddLifterCallout(List<string> e, Occupancy occ, BlastDesign design)
+    {
+        const double size = 0.09;
+        List<BlastHole> all = design.Pattern.Holes.ToList();
+
+        List<BlastHole> lifters = all.Where(h => h.Group == HoleGroupType.Lifter).OrderBy(h => Math.Abs(h.X)).ThenBy(h => h.X).ToList();
+        if (lifters.Count == 0) return;
+        double textY = occ.MinY - 0.20;
+        const string lifterLabel = "LIFTER HOLES";
+        BlastHole anchor = lifters[0];
+        foreach (BlastHole h in lifters)
+        {
+            double r = HoleRadius(h);
+            DxfBox ray = new(h.X - 0.015, textY, h.X + 0.015, h.Y - r);
+            bool clear = true;
+            // The ray only has to avoid text; hole circles of its own hole are above it.
+            if (occ.Overlap(ray, 0.0) > 0) clear = false;
+            if (clear) { anchor = h; break; }
+        }
+        double lw = PlaceWidth(size, lifterLabel);
+        double lx = anchor.X - lw / 2;
+        AddText(e, occ, "ZONE_LINES", lx, textY - size, size, lifterLabel);
+        e.Add(Line("ZONE_LINES", anchor.X, anchor.Y - HoleRadius(anchor), anchor.X, textY + 0.02));
+    }
+
+
+    /// <summary>DETAIL A: the cut and relief holes redrawn enlarged, each with its id and delay label, the firing
+    /// sequence arrows, and the cut dimensions. Empty if the design has no cut holes.</summary>
+    private static List<string> BuildCutDetail(BlastDesign design)
+    {
+        List<string> d = [];
+        Occupancy occ = new();
+        List<BlastHole> cut = design.Pattern.Holes.Where(h => h.Group is HoleGroupType.Cut or HoleGroupType.Empty).ToList();
+        if (cut.Count == 0) return d;
+        DxfBox region = CutRegion(cut);
+        double cx = (region.MinX + region.MaxX) / 2.0, cy = (region.MinY + region.MaxY) / 2.0;
+        double raw = Math.Min(2.75 / Math.Max(region.Width, 0.2), 5.5 / Math.Max(region.Height, 0.2));
+        double scale = new[] { 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20 }.OrderBy(n => Math.Abs(n - raw)).First();
+        double MX(double x) => (x - cx) * scale;
+        double MY(double y) => (y - cy) * scale;
+        string scaleText = scale.ToString("0.##", CultureInfo.InvariantCulture);
+
+        foreach (BlastHole h in cut) AddCircleBox(d, occ, h.Group.ToString().ToUpperInvariant(), MX(h.X), MY(h.Y), HoleRadius(h) * scale);
+        foreach (List<BlastHole> stage in CutStageGroups(design.Pattern.Holes))
+        {
+            for (int i = 0; i + 1 < stage.Count + (stage.Count >= 3 ? 1 : 0); i++)
+            {
+                BlastHole a = stage[i], b = stage[(i + 1) % stage.Count];
+                d.Add(Line("ZONE_LINES", MX(a.X), MY(a.Y), MX(b.X), MY(b.Y)));
+            }
+        }
+
+        // Relief / cut dimensions first so that the hole labels keep clear of their texts.
+        BlastHole? relief = cut.FirstOrDefault(h => h.IsEmpty);
+        BlastHole? nearestCut = relief is null ? null : cut.Where(h => h.Group == HoleGroupType.Cut).OrderBy(h => HoleDistance(h, relief)).FirstOrDefault();
+        string? dimText = null;
+        double dimX = 0, dimY = 0;
+        if (relief is not null && nearestCut is not null)
+        {
+            d.Add(Line("DIMENSIONS", MX(relief.X), MY(relief.Y), MX(nearestCut.X), MY(nearestCut.Y)));
+            dimText = $"B1 = {HoleDistance(relief, nearestCut) * 1000:F0}";
+            dimX = MX((relief.X + nearestCut.X) / 2.0);
+            dimY = MY((relief.Y + nearestCut.Y) / 2.0);
+        }
+        else
+        {
+            List<BlastHole> vCut = cut.Where(h => h.Group == HoleGroupType.Cut).OrderBy(h => h.X).ToList();
+            if (vCut.Count >= 2)
+            {
+                BlastHole left = vCut.First(), right = vCut.Last();
+                d.Add(Line("DIMENSIONS", MX(left.X), MY(left.Y), MX(right.X), MY(right.Y)));
+                dimText = $"V COLLAR = {Math.Abs(right.X - left.X) * 1000:F0}";
+                dimX = MX((left.X + right.X) / 2.0);
+                dimY = MY((left.Y + right.Y) / 2.0);
+            }
+        }
+
+        PlaceHoleLabels(d, occ, cut.Select(h => new LabelHole(h, MX(h.X), MY(h.Y), HoleRadius(h) * scale)).ToList(), 0.09, 0.085);
+        if (dimText is not null) PlaceNearPoint(d, occ, "DIMENSIONS", dimX, dimY, 0.07, dimText);
+
+        // Firing sequence: one representative hole per delay group (nearest the group centre), joined by arrows.
+        List<(string Label, BlastHole Rep)> sequence = cut.Where(h => !h.IsEmpty && h.ChargeKg > 0)
+            .GroupBy(h => h.DelayTimeMs > 0 ? Math.Round(h.DelayTimeMs, 3) : h.DelayNumber)
+            .OrderBy(grp => grp.Key)
+            .Select(grp =>
+            {
+                double gx = grp.Average(h => h.X), gy = grp.Average(h => h.Y);
+                return (DelayGroupLabel(grp), grp.OrderBy(h => Math.Pow(h.X - gx, 2) + Math.Pow(h.Y - gy, 2)).ThenBy(h => h.HoleId, StringComparer.Ordinal).First());
+            }).ToList();
+        for (int i = 1; i < sequence.Count; i++)
+        {
+            BlastHole a = sequence[i - 1].Rep, b = sequence[i].Rep;
+            double ax = MX(a.X), ay = MY(a.Y), bx = MX(b.X), by = MY(b.Y);
+            double len = Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+            double ra = HoleRadius(a) * scale + 0.03, rb = HoleRadius(b) * scale + 0.03;
+            if (len < ra + rb + 0.12) continue;
+            double ux = (bx - ax) / len, uy = (by - ay) / len;
+            double sx = ax + ux * ra, sy = ay + uy * ra, ex = bx - ux * rb, ey = by - uy * rb;
+            d.Add(Line("DELAYS", sx, sy, ex, ey));
+            AddArrowHead(d, sx, sy, ex, ey);
+            PlaceNearPoint(d, occ, "DELAYS", (sx + ex) / 2.0, (sy + ey) / 2.0, 0.07, $"{sequence[i - 1].Label}>{sequence[i].Label}");
+        }
+
+        DxfBox m = Measure(d)!.Value;
+        DxfBox frame = new(m.MinX - 0.12, m.MinY - 0.12, m.MaxX + 0.12, m.MaxY + 0.12);
+        d.Add(Line("DETAIL", frame.MinX, frame.MinY, frame.MaxX, frame.MinY));
+        d.Add(Line("DETAIL", frame.MaxX, frame.MinY, frame.MaxX, frame.MaxY));
+        d.Add(Line("DETAIL", frame.MaxX, frame.MaxY, frame.MinX, frame.MaxY));
+        d.Add(Line("DETAIL", frame.MinX, frame.MaxY, frame.MinX, frame.MinY));
+        d.Add(Text("DETAIL", frame.MinX, frame.MaxY + 0.10, 0.11, $"DETAIL A - CUT (ENLARGED x{scaleText})"));
+        double capY = frame.MinY - 0.16;
+        if (relief is not null)
+        {
+            d.Add(Text("NOTES", frame.MinX, capY, 0.075, $"EMPTY / RELIEF DIA {relief.Diameter:0} mm"));
+            capY -= 0.14;
+        }
+        if (sequence.Count > 1) d.Add(Text("NOTES", frame.MinX, capY, 0.075, "FIRING SEQUENCE: arrows show delay order"));
+        return d;
+    }
+
+    /// <summary>Boxed stamp (DRAFT / NOT READY - NOT FOR CONSTRUCTION) in the header, right of the title text.</summary>
+    private static void AddStampBox(List<string> header, BlastDesign design, double x0)
+    {
+        string stamp = DesignApproval.Stamp(design);
+        if (stamp.Length == 0) return;
+        string text = stamp + " - NOT FOR CONSTRUCTION";
+        const double size = 0.16;
+        double w = PlaceWidth(size, text) + 0.3, h = 0.5, y0 = 0.02;
+        header.Add(Line("STAMP", x0, y0, x0 + w, y0));
+        header.Add(Line("STAMP", x0 + w, y0, x0 + w, y0 + h));
+        header.Add(Line("STAMP", x0 + w, y0 + h, x0, y0 + h));
+        header.Add(Line("STAMP", x0, y0 + h, x0, y0));
+        header.Add(Text("STAMP", x0 + 0.15, y0 + 0.17, size, text));
+    }
+
+    /// <summary>Liang-Barsky clip of a segment to a rectangle; false if nothing remains.</summary>
+    private static bool ClipLine(ref double x1, ref double y1, ref double x2, ref double y2, double minX, double minY, double maxX, double maxY)
+    {
+        double t0 = 0, t1 = 1, dx = x2 - x1, dy = y2 - y1;
+        bool Clip(double p, double q)
+        {
+            if (Math.Abs(p) < 1e-12) return q >= 0;
+            double r = q / p;
+            if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+            else { if (r < t0) return false; if (r < t1) t1 = r; }
+            return true;
+        }
+        if (!(Clip(-dx, x1 - minX) && Clip(dx, maxX - x1) && Clip(-dy, y1 - minY) && Clip(dy, maxY - y1))) return false;
+        double nx1 = x1 + t0 * dx, ny1 = y1 + t0 * dy, nx2 = x1 + t1 * dx, ny2 = y1 + t1 * dy;
+        x1 = nx1; y1 = ny1; x2 = nx2; y2 = ny2;
+        return true;
+    }
+
+    private static void AddClippedLine(List<string> e, string layer, double x1, double y1, double x2, double y2, double minX, double minY, double maxX, double maxY)
+    {
+        if (ClipLine(ref x1, ref y1, ref x2, ref y2, minX, minY, maxX, maxY)) e.Add(Line(layer, x1, y1, x2, y2));
+    }
+
+
+    private static void AddSectionCutPlaneMarkers(List<string> e, ExportGeometry g, Occupancy occ)
+    {
+        double minX = g.Outline.Count > 0 ? g.Outline.Min(p => p.X) : -g.Width / 2.0;
+        double maxX = g.Outline.Count > 0 ? g.Outline.Max(p => p.X) : g.Width / 2.0;
+        double minY = g.Outline.Count > 0 ? g.Outline.Min(p => p.Y) : 0.0;
+        double maxY = g.Outline.Count > 0 ? g.Outline.Max(p => p.Y) : g.Height;
+        const double handle = 0.045;
+        const double labelSize = 0.09;
+
+        e.Add(Line("SECTION_CUT", minX, 0, maxX, 0));
+        AddCircleBox(e, occ, "SECTION_CUT", minX, 0, handle);
+        AddCircleBox(e, occ, "SECTION_CUT", maxX, 0, handle);
+        AddText(e, occ, "SECTION_CUT", maxX + 0.12, 0.07, labelSize, "H-H");
+
+        e.Add(Line("SECTION_CUT", 0, minY, 0, maxY));
+        AddCircleBox(e, occ, "SECTION_CUT", 0, minY, handle);
+        AddCircleBox(e, occ, "SECTION_CUT", 0, maxY, handle);
+        AddText(e, occ, "SECTION_CUT", 0.10, maxY + 0.10, labelSize, "V-V");
     }
 
     private static IEnumerable<List<BlastHole>> CutStageGroups(IEnumerable<BlastHole> holes) =>
@@ -2258,39 +2792,6 @@ public static class DxfExporter
         if (close && holes.Count > 2)
         {
             e.Add(Line("ZONE_LINES", holes[^1].X, holes[^1].Y, holes[0].X, holes[0].Y));
-        }
-    }
-
-    private static void AddDelaySequenceOverlay(List<string> e, BlastDesign design)
-    {
-        List<(string Label, double X, double Y, double Charge, int Count)> groups = design.Pattern.Holes
-            .Where(h => !h.IsEmpty && h.ChargeKg > 0)
-            .GroupBy(h => h.DelayTimeMs > 0 ? Math.Round(h.DelayTimeMs, 3) : h.DelayNumber)
-            .OrderBy(g => g.Key)
-            .Select(g => (
-                DelayGroupLabel(g),
-                g.Average(h => h.X),
-                g.Average(h => h.Y),
-                g.Sum(h => h.ChargeKg),
-                g.Count()))
-            .ToList();
-        if (groups.Count == 0) return;
-
-        e.Add(Text("DELAYS", groups[0].X + 0.10, groups[0].Y + 0.12, 0.07, "FIRING SEQUENCE"));
-        for (int i = 0; i < groups.Count; i++)
-        {
-            (string label, double x, double y, _, _) = groups[i];
-            e.Add(Circle("DELAYS", x, y, 0.055));
-            e.Add(Text("DELAYS", x + 0.07, y + 0.05, 0.07, label));
-            if (i == 0) continue;
-
-            (string previousLabel, double px, double py, _, _) = groups[i - 1];
-            double distance = Math.Sqrt(Math.Pow(x - px, 2) + Math.Pow(y - py, 2));
-            if (distance < 0.15) continue;
-
-            e.Add(Line("DELAYS", px, py, x, y));
-            AddArrowHead(e, px, py, x, y);
-            e.Add(Text("DELAYS", (px + x) / 2.0, (py + y) / 2.0, 0.055, $"{previousLabel}>{label}"));
         }
     }
 
@@ -2492,209 +2993,251 @@ public static class DxfExporter
         }
     }
 
-    private static void AddDimensionLines(List<string> e, ExportGeometry g, BlastDesign design)
-    {
-        double halfW = g.Width / 2.0;
-        const double gap = 0.06;
-        const double ext = 0.05;
-        const double tick = 0.04;
-        const double dimOffset = 0.46;
-
-        // Width dimension (horizontal) above the crown
-        double wDimY = g.Height + dimOffset;
-        e.Add(Line("DIMENSIONS", -halfW, wDimY, halfW, wDimY));
-        e.Add(Line("DIMENSIONS", -halfW, g.Height + gap, -halfW, wDimY + ext));
-        e.Add(Line("DIMENSIONS",  halfW, g.Height + gap,  halfW, wDimY + ext));
-        e.Add(Line("DIMENSIONS", -halfW, wDimY - tick, -halfW, wDimY + tick));
-        e.Add(Line("DIMENSIONS",  halfW, wDimY - tick,  halfW, wDimY + tick));
-        int widthMm = (int)Math.Round(g.Width * 1000);
-        e.Add(Text("DIMENSIONS", 0, wDimY + 0.02, 0.09, $"W = {widthMm} mm"));
-
-        // Height dimension (vertical) to the right of the tunnel
-        double hDimX = halfW + dimOffset;
-        e.Add(Line("DIMENSIONS", hDimX, 0, hDimX, g.Height));
-        e.Add(Line("DIMENSIONS", halfW + gap, 0,        hDimX + ext, 0));
-        e.Add(Line("DIMENSIONS", halfW + gap, g.Height, hDimX + ext, g.Height));
-        e.Add(Line("DIMENSIONS", hDimX - tick, 0,        hDimX + tick, 0));
-        e.Add(Line("DIMENSIONS", hDimX - tick, g.Height, hDimX + tick, g.Height));
-        int heightMm = (int)Math.Round(g.Height * 1000);
-        e.Add(Text("DIMENSIONS", hDimX + 0.06, g.Height / 2.0, 0.09, $"H = {heightMm} mm"));
-
-        // Representative ring burden chain through the crown, matching the Round Sheet.
-        List<double> levels = design.Pattern.Holes
-            .Where(h => h.Group == HoleGroupType.Contour || h.ProductionRingIndex >= 0)
-            .GroupBy(h => h.Group == HoleGroupType.Contour ? -1 : h.ProductionRingIndex)
-            .Select(group => group.Max(h => h.Y))
-            .OrderByDescending(value => value)
-            .ToList();
-        BlastHole? topCut = design.Pattern.Holes.Where(h => h.Group is HoleGroupType.Cut or HoleGroupType.Empty)
-            .OrderByDescending(h => h.Y).FirstOrDefault();
-        if (topCut is not null) levels.Add(topCut.Y);
-        levels = levels.DistinctBy(value => Math.Round(value, 2)).OrderByDescending(value => value).ToList();
-        const double chainX = 0.12;
-        for (int index = 1; index < levels.Count; index++)
-        {
-            double upper = levels[index - 1], lower = levels[index];
-            e.Add(Line("DIMENSIONS", chainX, upper, chainX, lower));
-            e.Add(Line("DIMENSIONS", chainX - tick, upper, chainX + tick, upper));
-            e.Add(Line("DIMENSIONS", chainX - tick, lower, chainX + tick, lower));
-            e.Add(Text("DIMENSIONS", chainX + 0.05, (upper + lower) / 2.0, 0.07,
-                $"{Math.Abs(upper - lower) * 1000:F0}"));
-        }
-
-        List<BlastHole> crownContour = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Contour)
-            .OrderByDescending(h => h.Y).Take(5).OrderBy(h => h.X).ToList();
-        if (crownContour.Count >= 2)
-        {
-            (BlastHole A, BlastHole B) pair = crownContour.Zip(crownContour.Skip(1), (a, b) => (A: a, B: b))
-                .OrderBy(pair => Math.Abs((pair.A.X + pair.B.X) / 2.0)).First();
-            e.Add(Line("DIMENSIONS", pair.A.X, pair.A.Y, pair.B.X, pair.B.Y));
-            e.Add(Text("DIMENSIONS", (pair.A.X + pair.B.X) / 2.0, Math.Max(pair.A.Y, pair.B.Y) + 0.10, 0.08,
-                $"S = {HoleDistance(pair.A, pair.B) * 1000:F0} TYP"));
-        }
-
-        List<BlastHole> lifters = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Lifter).OrderBy(h => h.X).ToList();
-        if (lifters.Count >= 2)
-        {
-            int middle = Math.Max(0, lifters.Count / 2 - 1);
-            BlastHole a = lifters[middle], b = lifters[Math.Min(lifters.Count - 1, middle + 1)];
-            e.Add(Line("DIMENSIONS", a.X, a.Y - 0.10, b.X, b.Y - 0.10));
-            e.Add(Text("DIMENSIONS", (a.X + b.X) / 2.0, Math.Min(a.Y, b.Y) - 0.18, 0.08,
-                $"LIFTER S = {HoleDistance(a, b) * 1000:F0} TYP"));
-        }
-
-        BlastHole? relief = design.Pattern.Holes.FirstOrDefault(h => h.IsEmpty);
-        BlastHole? nearestCut = relief is null ? null : design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Cut)
-            .OrderBy(h => HoleDistance(h, relief)).FirstOrDefault();
-        if (relief is not null && nearestCut is not null)
-        {
-            e.Add(Line("DIMENSIONS", relief.X, relief.Y, nearestCut.X, nearestCut.Y));
-            e.Add(Text("DIMENSIONS", (relief.X + nearestCut.X) / 2.0, (relief.Y + nearestCut.Y) / 2.0 + 0.08,
-                0.07, $"B1 = {HoleDistance(relief, nearestCut) * 1000:F0}"));
-            e.Add(Text("DIMENSIONS", relief.X + 0.08, relief.Y + 0.08, 0.07,
-                $"RELIEF DIA {design.Input.EmptyHoleDiameter:0}"));
-        }
-        else
-        {
-            List<BlastHole> vCut = design.Pattern.Holes.Where(h => h.Group == HoleGroupType.Cut).OrderBy(h => h.X).ToList();
-            if (vCut.Count >= 2)
-            {
-                BlastHole left = vCut.First(), right = vCut.Last();
-                e.Add(Line("DIMENSIONS", left.X, left.Y, right.X, right.Y));
-                e.Add(Text("DIMENSIONS", 0, Math.Min(left.Y, right.Y) - 0.12, 0.07,
-                    $"V COLLAR = {Math.Abs(right.X - left.X) * 1000:F0}"));
-            }
-        }
-        e.Add(Text("DIMENSIONS", -halfW, -0.42, 0.08,
-            $"DRILLED LENGTH = {design.Pattern.Holes.Where(h => !h.IsEmpty).DefaultIfEmpty().Max(h => h?.Length ?? 0) * 1000:F0}; " +
-            $"ADVANCE = {design.Input.Advance * 1000:F0}; LOOKOUT = {design.Input.LookoutAngle:0.#} DEG"));
-    }
-
     private static double HoleDistance(BlastHole a, BlastHole b) =>
         Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
 
-    private static void AddSectionCutPlaneMarkers(List<string> e, ExportGeometry g)
+    // ---- H-H / V-V sections: a true slice through the cut plane --------------------------------------------
+    // Only the holes lying on the plane are drawn (see SectionSlice), as consultant sections show them: charged
+    // length as a heavy box, stemming as a dashed line, rock-cut outline and face as heavy lines, the design
+    // advance as a chain line with one dimension each for drilled length and advance.
+
+    private const string HoleLayer = "SECTION_STEMMING";
+
+    private static string LineLt(string layer, string lineType, double x1, double y1, double x2, double y2) =>
+        $"0\r\nLINE\r\n8\r\n{layer}\r\n6\r\n{lineType}\r\n10\r\n{F(x1)}\r\n20\r\n{F(y1)}\r\n30\r\n0\r\n11\r\n{F(x2)}\r\n21\r\n{F(y2)}\r\n31\r\n0";
+
+    private static void RegisterLine(Occupancy occ, double x1, double y1, double x2, double y2)
     {
-        double minX = g.Outline.Count > 0 ? g.Outline.Min(p => p.X) : -g.Width / 2.0;
-        double maxX = g.Outline.Count > 0 ? g.Outline.Max(p => p.X) : g.Width / 2.0;
-        double minY = g.Outline.Count > 0 ? g.Outline.Min(p => p.Y) : 0.0;
-        double maxY = g.Outline.Count > 0 ? g.Outline.Max(p => p.Y) : g.Height;
-        const double handle = 0.045;
-        const double labelSize = 0.09;
+        double len = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        int n = Math.Max(1, (int)Math.Ceiling(len / 0.05));
+        for (int i = 0; i <= n; i++)
+        {
+            double x = x1 + (x2 - x1) * i / n, y = y1 + (y2 - y1) * i / n;
+            occ.Add(new DxfBox(x - 0.01, y - 0.01, x + 0.01, y + 0.01));
+        }
+    }
 
-        e.Add(Line("SECTION_CUT", minX, 0, maxX, 0));
-        e.Add(Circle("SECTION_CUT", minX, 0, handle));
-        e.Add(Circle("SECTION_CUT", maxX, 0, handle));
-        e.Add(Text("SECTION_CUT", minX + 0.08, 0.08, labelSize, "H-H"));
+    private static double LineOverlap(Occupancy occ, double x1, double y1, double x2, double y2)
+    {
+        double len = Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+        int n = Math.Max(1, (int)Math.Ceiling(len / 0.05));
+        double sum = 0;
+        for (int i = 0; i <= n; i++)
+        {
+            double x = x1 + (x2 - x1) * i / n, y = y1 + (y2 - y1) * i / n;
+            sum += occ.Overlap(new DxfBox(x - 0.01, y - 0.01, x + 0.01, y + 0.01), 0.0);
+        }
+        return sum;
+    }
 
-        e.Add(Line("SECTION_CUT", 0, minY, 0, maxY));
-        e.Add(Circle("SECTION_CUT", 0, minY, handle));
-        e.Add(Circle("SECTION_CUT", 0, maxY, handle));
-        e.Add(Text("SECTION_CUT", 0.08, maxY - 0.12, labelSize, "V-V"));
+    /// <summary>Extent of the profile outline along the cut plane: x of the crossings with y = 0 (horizontal) or y of the crossings with x = 0.</summary>
+    private static (double Min, double Max) PlaneExtents(ExportGeometry g, bool horizontal)
+    {
+        List<double> hits = [];
+        for (int i = 0; i < g.Outline.Count; i++)
+        {
+            ProfilePoint a = g.Outline[i];
+            double av = horizontal ? a.Y : a.X, au = horizontal ? a.X : a.Y;
+            if (Math.Abs(av) < 1e-9) hits.Add(au);
+            if (i + 1 >= g.Outline.Count) continue;
+            ProfilePoint b = g.Outline[i + 1];
+            double bv = horizontal ? b.Y : b.X, bu = horizontal ? b.X : b.Y;
+            if ((av < 0 && bv > 0) || (av > 0 && bv < 0)) hits.Add(au + (bu - au) * (0 - av) / (bv - av));
+        }
+        if (hits.Count >= 2) return (hits.Min(), hits.Max());
+        if (g.Outline.Count > 0) return horizontal ? (g.Outline.Min(p => p.X), g.Outline.Max(p => p.X)) : (g.Outline.Min(p => p.Y), g.Outline.Max(p => p.Y));
+        return horizontal ? (-g.Width / 2.0, g.Width / 2.0) : (0.0, g.Height);
+    }
+
+    /// <summary>Thin dimension: line with 45-degree ticks at both ends and its text beside it.</summary>
+    private static void AddSectionDim(List<string> e, Occupancy occ, double x1, double y1, double x2, double y2)
+    {
+        e.Add(Line("SECTION_DIM", x1, y1, x2, y2));
+        RegisterLine(occ, x1, y1, x2, y2);
+        foreach ((double x, double y) in new[] { (x1, y1), (x2, y2) })
+        {
+            e.Add(Line("SECTION_DIM", x - 0.04, y - 0.04, x + 0.04, y + 0.04));
+        }
+    }
+
+    /// <summary>Hole axis (dashed, stemming), charged column (thin closed box) and the label of one sliced hole.</summary>
+    private static void AddSectionHole(List<string> e, BlastHole h, double cx, double cy, double bx, double by)
+    {
+        double dx = bx - cx, dy = by - cy;
+        double d = Math.Sqrt(dx * dx + dy * dy);
+        if (d < 1e-6) return;
+        e.Add(LineLt(HoleLayer, "DASHED", cx, cy, bx, by));
+        double drilled = h.Length > 0 ? h.Length : d;
+        double t = Math.Min(1.0, Math.Max(0.0, (h.BottomChargeLength + h.ColumnChargeLength) / drilled));
+        if (h.IsEmpty || t <= 0) return;
+        double tx = bx + (cx - bx) * t, ty = by + (cy - by) * t;
+        const double hw = 0.022;
+        double nx = -dy / d * hw, ny = dx / d * hw;
+        e.Add(Line("SECTION_CHARGE", bx + nx, by + ny, tx + nx, ty + ny));
+        e.Add(Line("SECTION_CHARGE", bx - nx, by - ny, tx - nx, ty - ny));
+        e.Add(Line("SECTION_CHARGE", bx + nx, by + ny, bx - nx, by - ny));
+        e.Add(Line("SECTION_CHARGE", tx + nx, ty + ny, tx - nx, ty - ny));
+    }
+
+    private static void AddSectionTitle(List<string> e, Occupancy occ, double x, double y, string title, string plane, BlastDesign design, int count, int total)
+    {
+        AddText(e, occ, "SECTION_VIEW", x, y, 0.12, title);
+        AddText(e, occ, "SECTION_VIEW", x, y - 0.19, 0.08,
+            $"SECTION {plane} - holes within +/-{F(SectionSlice.Tolerance(design), 2)} m of the plane: {count} of {total}");
+    }
+
+    private static void AddSectionNotes(List<string> e, Occupancy occ, BlastDesign design, double x, double y, int count)
+    {
+        double yy = y;
+        if (count == 0)
+        {
+            AddText(e, occ, "SECTION_VIEW", x, yy, 0.09, "No holes on this plane");
+            yy -= 0.17;
+        }
+        if (Math.Abs(design.Input.LookoutAngle) > 1e-6)
+        {
+            AddText(e, occ, "SECTION_VIEW", x, yy, 0.07, $"Lookout {F(design.Input.LookoutAngle, 1)} deg on contour and lifter holes");
+            yy -= 0.14;
+        }
+        AddText(e, occ, "SECTION_VIEW", x, yy, 0.07, "Box = explosive column; dashed = stemming / uncharged");
     }
 
     private static void AddSectionElevationDxf(List<string> e, BlastDesign design, ExportGeometry g)
     {
-        List<BlastHole> drillHoles = design.Pattern.Holes.Where(h => !h.IsEmpty).ToList();
-        if (drillHoles.Count == 0) return;
-        double maxAdvance = drillHoles.Max(h => h.BottomAdvance);
+        List<BlastHole> all = design.Pattern.Holes;
+        double maxAdvance = all.Count == 0 ? 0 : all.Max(h => h.BottomAdvance);
         if (maxAdvance <= 0) return;
+        List<BlastHole> slice = SectionSlice.Holes(design, horizontal: true, 0.0);
+        Occupancy occ = new();
+        (double xl, double xr) = PlaneExtents(g, horizontal: true);
+        double adv = Math.Min(Math.Max(design.Input.Advance, 0.0), maxAdvance);
+        const double lab = 0.07;
 
-        const double headerY = -2.1;
-        const double faceY   = -2.4;
-        double bottomY = faceY - maxAdvance - 0.3;
-        double leftX   = -g.Radius - 0.1;
-        double rightX  =  g.Radius + 0.1;
+        AddSectionTitle(e, occ, xl - 0.5, 0.75, "H-H SECTION - HOLE PROFILE", "H-H", design, slice.Count, all.Count);
 
-        e.Add(Text("SECTION_VIEW", leftX, headerY, 0.12, "H-H SECTION - HOLE PROFILE"));
-        e.Add(Text("SECTION_VIEW", leftX, headerY - 0.18, 0.09,
-            $"Collar at face; bottom at depth | Design advance: {F(design.Input.Advance, 2)} m | Max drill length: {F(maxAdvance, 2)} m"));
+        // Face (heavy), rock-cut walls (heavy) and the advance chain line.
+        e.Add(Line("SECTION_FACE", xl - 0.5, 0, xr + 0.5, 0));
+        RegisterLine(occ, xl - 0.5, 0, xr + 0.5, 0);
+        AddText(e, occ, "SECTION_VIEW", xl - 0.5, 0.08, 0.08, "FACE");
+        e.Add(Line("SECTION_OUTLINE", xl, 0, xl, -maxAdvance));
+        e.Add(Line("SECTION_OUTLINE", xr, 0, xr, -maxAdvance));
+        RegisterLine(occ, xl, 0, xl, -maxAdvance);
+        RegisterLine(occ, xr, 0, xr, -maxAdvance);
+        e.Add(LineLt("SECTION_ADVANCE", "CENTER", xl - 0.1, -adv, xr + 0.5, -adv));
+        RegisterLine(occ, xl - 0.1, -adv, xr + 0.5, -adv);
 
-        // Border box
-        e.Add(Line("SECTION_VIEW", leftX, faceY,   rightX, faceY));
-        e.Add(Line("SECTION_VIEW", leftX, bottomY, rightX, bottomY));
-        e.Add(Line("SECTION_VIEW", leftX, faceY,   leftX,  bottomY));
-        e.Add(Line("SECTION_VIEW", rightX, faceY,  rightX, bottomY));
-        e.Add(Text("SECTION_VIEW", leftX + 0.02, faceY - 0.11, 0.08, "FACE"));
+        // Dimensions: drilled length on the left, advance on the right.
+        e.Add(Line("SECTION_DIM", xl - 0.5, -maxAdvance, xl, -maxAdvance));
+        AddSectionDim(e, occ, xl - 0.4, 0, xl - 0.4, -maxAdvance);
+        string drilled = $"DRILLED {F(maxAdvance, 2)} m";
+        AddText(e, occ, "SECTION_DIM", xl - 0.5 - PlaceWidth(0.08, drilled), -maxAdvance / 2.0, 0.08, drilled);
+        AddSectionDim(e, occ, xr + 0.4, 0, xr + 0.4, -adv);
+        AddText(e, occ, "SECTION_DIM", xr + 0.55, -adv / 2.0, 0.08, $"ADVANCE {F(adv, 2)} m");
 
-        // Depth tick marks on left axis every 0.5 m
-        for (double d = 0.5; d <= maxAdvance + 0.05; d += 0.5)
+        foreach (BlastHole h in slice)
         {
-            double tickY = faceY - d;
-            e.Add(Line("SECTION_VIEW", leftX, tickY, leftX - 0.08, tickY));
-            e.Add(Text("SECTION_VIEW", leftX - 0.42, tickY - 0.04, 0.07, $"{d:F1}m"));
+            double depth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
+            double bx = h.BottomX, by = -depth;
+            AddSectionHole(e, h, h.X, 0, bx, by);
+            RegisterLine(occ, h.X, 0, bx, by);
         }
-
-        // Tunnel centre-line trace
-        e.Add(Line("SECTION_VIEW", 0, faceY, 0, bottomY));
-
-        // Hole traces
-        foreach (BlastHole h in drillHoles)
+        foreach (BlastHole h in slice)
         {
-            e.Add(Line("SECTION_VIEW", h.X, faceY, h.BottomX, faceY - h.BottomAdvance));
-            e.Add(Circle("SECTION_VIEW", h.X, faceY, 0.02));
+            double depth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
+            double bx = h.BottomX, by = -depth;
+            double w = PlaceWidth(lab, h.HoleId);
+            double bestCost = double.MaxValue, bestY = by - 0.08 - lab, bestX = bx;
+            bool moved = false;
+            double[] dxs = [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45];
+            for (int k = 0; k < 24 && bestCost > 0; k++)
+            {
+                double y = by - 0.08 - lab - k * 0.1;
+                foreach (double sdx in dxs)
+                {
+                    double cost = occ.Overlap(TextBox(bx + sdx - w / 2.0, y, lab, h.HoleId));
+                    if (k > 0 || sdx != 0) cost += LineOverlap(occ, bx, by - 0.02, bx + sdx, y + lab) * 2;
+                    if (cost < bestCost) { bestCost = cost; bestY = y; bestX = bx + sdx; moved = k > 0 || sdx != 0; }
+                    if (cost <= 0) break;
+                }
+            }
+            if (moved)
+            {
+                e.Add(Line("SECTION_VIEW", bx, by - 0.02, bestX, bestY + lab));
+                RegisterLine(occ, bx, by - 0.02, bestX, bestY + lab);
+            }
+            AddText(e, occ, "SECTION_VIEW", bestX - w / 2.0, bestY, lab, h.HoleId);
         }
+        AddSectionNotes(e, occ, design, xl - 0.5, Math.Min(occ.MinY, -maxAdvance) - 0.3, slice.Count);
     }
 
     private static void AddVerticalSectionDxf(List<string> e, BlastDesign design, ExportGeometry g)
     {
-        List<BlastHole> drillHoles = design.Pattern.Holes.Where(h => !h.IsEmpty).ToList();
-        if (drillHoles.Count == 0) return;
-        double maxAdvance = drillHoles.Max(h => h.BottomAdvance);
+        List<BlastHole> all = design.Pattern.Holes;
+        double maxAdvance = all.Count == 0 ? 0 : all.Max(h => h.BottomAdvance);
         if (maxAdvance <= 0) return;
+        List<BlastHole> slice = SectionSlice.Holes(design, horizontal: false, 0.0);
+        Occupancy occ = new();
+        (double yb, double yt) = PlaneExtents(g, horizontal: false);
+        double adv = Math.Min(Math.Max(design.Input.Advance, 0.0), maxAdvance);
+        const double lab = 0.07;
 
-        double minY = g.Outline.Count > 0 ? g.Outline.Min(p => p.Y) : 0;
-        double maxY = g.Outline.Count > 0 ? g.Outline.Max(p => p.Y) : g.Height;
-        double leftX = g.Radius + 0.75;
-        double rightX = leftX + Math.Max(1.0, maxAdvance);
-        double bottomY = -2.4 - maxAdvance - 0.3;
-        double topY = -2.4;
-        double scaleY = (topY - bottomY) / Math.Max(0.1, maxY - minY);
-        double MapY(double y) => bottomY + (y - minY) * scaleY;
+        AddSectionTitle(e, occ, -0.5, yt + 1.05, "V-V SECTION - ELEVATION VS DEPTH", "V-V", design, slice.Count, all.Count);
 
-        e.Add(Text("SECTION_VIEW", leftX, topY + 0.34, 0.12, "V-V SECTION - ELEVATION VS DEPTH"));
-        e.Add(Text("SECTION_VIEW", leftX, topY + 0.16, 0.09, "Left edge = face; right edge = hole bottom at advance"));
-        e.Add(Line("SECTION_VIEW", leftX, bottomY, rightX, bottomY));
-        e.Add(Line("SECTION_VIEW", leftX, topY, rightX, topY));
-        e.Add(Line("SECTION_VIEW", leftX, bottomY, leftX, topY));
-        e.Add(Line("SECTION_VIEW", rightX, bottomY, rightX, topY));
-        e.Add(Text("SECTION_VIEW", leftX + 0.02, topY - 0.11, 0.08, "FACE"));
+        e.Add(Line("SECTION_FACE", 0, yb - 0.6, 0, yt + 0.5));
+        RegisterLine(occ, 0, yb - 0.6, 0, yt + 0.5);
+        AddText(e, occ, "SECTION_VIEW", -0.45, (yb + yt) / 2.0, 0.08, "FACE");
+        e.Add(Line("SECTION_OUTLINE", 0, yt, maxAdvance, yt));
+        e.Add(Line("SECTION_OUTLINE", 0, yb, maxAdvance, yb));
+        RegisterLine(occ, 0, yt, maxAdvance, yt);
+        RegisterLine(occ, 0, yb, maxAdvance, yb);
+        e.Add(LineLt("SECTION_ADVANCE", "CENTER", adv, yb - 0.1, adv, yt + 0.5));
+        RegisterLine(occ, adv, yb - 0.1, adv, yt + 0.5);
 
-        for (double d = 0.5; d <= maxAdvance + 0.05; d += 0.5)
+        // Dimensions: advance above the crown, drilled length below the invert.
+        AddSectionDim(e, occ, 0, yt + 0.4, adv, yt + 0.4);
+        AddText(e, occ, "SECTION_DIM", 0.1, yt + 0.46, 0.08, $"ADVANCE {F(adv, 2)} m");
+        e.Add(Line("SECTION_DIM", maxAdvance, yb, maxAdvance, yb - 0.5));
+        AddSectionDim(e, occ, 0, yb - 0.4, maxAdvance, yb - 0.4);
+        AddText(e, occ, "SECTION_DIM", 0.1, yb - 0.56, 0.08, $"DRILLED {F(maxAdvance, 2)} m");
+
+        foreach (BlastHole h in slice)
         {
-            double tickX = leftX + d / maxAdvance * (rightX - leftX);
-            e.Add(Line("SECTION_VIEW", tickX, bottomY, tickX, bottomY - 0.07));
-            e.Add(Text("SECTION_VIEW", tickX - 0.08, bottomY - 0.18, 0.06, $"{d:F1}m"));
+            double depth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
+            AddSectionHole(e, h, 0, h.Y, depth, h.BottomY);
+            RegisterLine(occ, 0, h.Y, depth, h.BottomY);
         }
-
-        foreach (BlastHole h in drillHoles)
+        double[] dys = [0, 0.09, -0.09, 0.18, -0.18, 0.27, -0.27, 0.36, -0.36, 0.45, -0.45, 0.54, -0.54];
+        foreach (BlastHole h in slice)
         {
-            double holeDepth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
-            if (holeDepth <= 0) continue;
-            double sx2 = leftX + holeDepth / maxAdvance * (rightX - leftX);
-            e.Add(Line("SECTION_VIEW", leftX, MapY(h.Y), sx2, MapY(h.BottomY)));
-            e.Add(Circle("SECTION_VIEW", leftX, MapY(h.Y), 0.02));
+            double depth = h.BottomAdvance > 0 ? h.BottomAdvance : h.Length;
+            double w = PlaceWidth(lab, h.HoleId);
+            double bestCost = double.MaxValue, bestX = 0, bestY = 0, ax = 0, ay = 0, lx = 0;
+            for (int side = 0; side < 2 && bestCost > 0; side++)
+            {
+                double ex = side == 0 ? depth : 0.0, ey = side == 0 ? h.BottomY : h.Y;
+                for (int col = 0; col < 3 && bestCost > 0; col++)
+                {
+                    foreach (double dy in dys)
+                    {
+                        double x = side == 0 ? ex + 0.06 + col * 0.35 : ex - 0.06 - w - col * 0.35, y = ey - 0.03 + dy;
+                        double cost = occ.Overlap(TextBox(x, y, lab, h.HoleId)) + (side == 1 ? 1e-6 : 0);
+                        double tx = side == 0 ? x - 0.01 : x + w + 0.01;
+                        if (col > 0 || dy != 0) cost += LineOverlap(occ, ex + (side == 0 ? 0.02 : -0.02), ey, tx, y + lab / 3.0) * 2;
+                        if (cost < bestCost) { bestCost = cost; bestX = x; bestY = y; ax = ex; ay = ey; lx = tx; }
+                        if (cost <= 1e-6) break;
+                    }
+                }
+            }
+            bool moved = Math.Abs(bestY - (ay - 0.03)) > 1e-9 || Math.Abs(lx - ax) > 0.09;
+            if (moved)
+            {
+                double sx = ax + (lx > ax ? 0.02 : -0.02);
+                e.Add(Line("SECTION_VIEW", sx, ay, lx, bestY + lab / 3.0));
+                RegisterLine(occ, sx, ay, lx, bestY + lab / 3.0);
+            }
+            AddText(e, occ, "SECTION_VIEW", bestX, bestY, lab, h.HoleId);
         }
+        AddSectionNotes(e, occ, design, -0.5, Math.Min(occ.MinY, yb - 0.6) - 0.3, slice.Count);
     }
 
     private static void AddOutline(List<string> e, ExportGeometry g)
@@ -2720,8 +3263,38 @@ public static class DxfExporter
     private static string F(double value, int digits = 3) => value.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 }
 
+/// <summary>Which holes lie on a section plane: the same rule the app canvas uses for its H-H / V-V slice.</summary>
+public static class SectionSlice
+{
+    /// <summary>Slice tolerance in metres: max(0.25, hole diameter [mm] / 1000 x 8).</summary>
+    public static double Tolerance(BlastDesign design) => Math.Max(0.25, design.Input.HoleDiameter / 1000.0 * 8.0);
+
+    /// <summary>Holes whose collar-to-bottom segment passes within <see cref="Tolerance"/> of the plane: the horizontal plane
+    /// y = planeCoord (axis Y..BottomY) or the vertical plane x = planeCoord (axis X..BottomX), ordered along the plane.</summary>
+    public static List<BlastHole> Holes(BlastDesign design, bool horizontal, double planeCoord)
+    {
+        double tol = Tolerance(design);
+        return design.Pattern.Holes
+            .Where(h => AxisDistance(horizontal ? h.Y : h.X, horizontal ? h.BottomY : h.BottomX, planeCoord) <= tol)
+            .OrderBy(h => horizontal ? h.X : h.Y)
+            .ThenBy(h => h.HoleId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static double AxisDistance(double a, double b, double value)
+    {
+        double min = Math.Min(a, b), max = Math.Max(a, b);
+        return value >= min && value <= max ? 0 : Math.Min(Math.Abs(value - a), Math.Abs(value - b));
+    }
+}
+
 internal sealed record ExportGeometry(GeometryType GeometryType, double Width, double Height, double Radius, double Springline, List<ProfilePoint> Outline)
 {
+    /// <summary>Lowest point of the drawn profile (the profile is not always drawn with its floor at y = 0).</summary>
+    public double FloorY => Outline.Count > 0 ? Outline.Min(p => p.Y) : 0.0;
+    /// <summary>Highest point of the drawn profile.</summary>
+    public double CrownY => Outline.Count > 0 ? Outline.Max(p => p.Y) : Height;
+
     public static ExportGeometry Compute(DesignInput input)
     {
         TunnelSectionProfile profile = TunnelSectionCatalog.Build(input);

@@ -11,7 +11,7 @@ internal static class Inf30ProblemReportTests
         Directory.CreateDirectory(dir);
         try
         {
-            string project = Path.Combine(dir, "round.nbdproj"), log = Path.Combine(dir, "RoundCAD.crash.log");
+            string project = Path.Combine(dir, "round.nbdproj"), log = Path.Combine(dir, "TUNDRA.crash.log");
             File.WriteAllText(project, "{}");
             File.WriteAllText(log, "boom");
             byte[] png = [0x89, (byte)'P', (byte)'N', (byte)'G'];
@@ -20,7 +20,7 @@ internal static class Inf30ProblemReportTests
             using ZipArchive archive = ZipFile.OpenRead(zip);
             string[] names = archive.Entries.Select(e => e.FullName).ToArray();
             Check.That(names.Contains(ProblemReport.ProjectFolder + "round.nbdproj"), "The zip has no project file.");
-            Check.That(names.Contains(ProblemReport.LogFolder + "1_RoundCAD.crash.log"), "The zip has no log.");
+            Check.That(names.Contains(ProblemReport.LogFolder + "1_TUNDRA.crash.log"), "The zip has no log.");
             Check.That(names.Contains(ProblemReport.ScreenshotEntry), "The zip has no screenshot.");
             Check.That(names.Contains(ProblemReport.VersionEntry), "The zip has no version.txt.");
             using StreamReader reader = new(archive.GetEntry(ProblemReport.VersionEntry)!.Open());

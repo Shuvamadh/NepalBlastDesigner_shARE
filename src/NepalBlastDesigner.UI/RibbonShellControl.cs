@@ -14,6 +14,7 @@ internal sealed class RibbonShellControl : UserControl
     private readonly List<RibbonTabSpec> _tabs;
     private string _selectedTab = "Section";
     private bool _hasHoleSelection;
+    private readonly HashSet<string> _checkedCommands = [];
     private StepStates _steps = new(false, false, false, false, false, 0);
     internal StepStates Steps => _steps;
 
@@ -36,8 +37,55 @@ internal sealed class RibbonShellControl : UserControl
     private static readonly int TabRowHeight = TabFont.Height + 14;
     private static readonly int CaptionHeight = CaptionFont.Height + 6;
     // 28px icon + three caption lines + padding (see RibbonButton).
-    private static readonly int LargeButtonHeight = 28 + 3 * LargeFont.Height + 12;
+    private static readonly int LargeIconBase = 28;
+    private static readonly int SmallIconBase = 16;
+    private static readonly int LargeButtonHeight = ScaleForSystemDpi(LargeIconBase) + 3 * LargeFont.Height + 12;
     private static readonly int SmallButtonHeight = Math.Max(30, SmallFont.Height + 12);
+
+    private static int SystemDpi
+    {
+        get
+        {
+            using Graphics g = Graphics.FromHwnd(IntPtr.Zero);
+            return (int)Math.Round(g.DpiX);
+        }
+    }
+
+    private static int ScaleForSystemDpi(int pixels) => (int)Math.Round(pixels * SystemDpi / 96.0);
+
+    private readonly Dictionary<Button, (IconId Icon, int BasePixels)> _iconButtons = [];
+
+    private int ScaledIcon(int basePixels) => (int)Math.Round(basePixels * DeviceDpi / 96.0);
+
+    private static IconTone ToneFor(Button button) =>
+        button.Tag as string == RibbonCommands.Compute && button.BackColor == UiPalette.Accent ? IconTone.OnAccent : IconTone.Normal;
+
+    private void SetButtonIcon(Button button, IconId icon, int basePixels)
+    {
+        _iconButtons[button] = (icon, basePixels);
+        RefreshButtonIcon(button);
+    }
+
+    private void RefreshButtonIcon(Button button)
+    {
+        if (!_iconButtons.TryGetValue(button, out (IconId Icon, int BasePixels) entry))
+        {
+            return;
+        }
+
+        Image? old = button.Image;
+        button.Image = IconFactory.Get(entry.Icon, ScaledIcon(entry.BasePixels), ToneFor(button));
+        old?.Dispose();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        foreach (Button button in _iconButtons.Keys)
+        {
+            RefreshButtonIcon(button);
+        }
+    }
 
     /// <summary>Height the ribbon needs so no text is clipped at the current display scaling.</summary>
     public static int PreferredRibbonHeight =>
@@ -165,6 +213,13 @@ internal sealed class RibbonShellControl : UserControl
         RenderTabs();
     }
 
+    /// <summary>Shows a toggle command (Section view) as pressed or released.</summary>
+    public void SetCommandChecked(string command, bool isChecked)
+    {
+        if (isChecked ? !_checkedCommands.Add(command) : !_checkedCommands.Remove(command)) return;
+        ApplyCommandState();
+    }
+
     private StepMark MarkFor(string tab) => tab switch
     {
         "Section" => _steps.Section ? StepMark.Done : StepMark.Todo,
@@ -227,20 +282,29 @@ internal sealed class RibbonShellControl : UserControl
             button.Enabled = command switch
             {
                 RibbonCommands.Compute => _canCompute,
-                RibbonCommands.AddHole or RibbonCommands.HolesOnLine => _hasDesign,
+                RibbonCommands.AddHole or RibbonCommands.HolesOnLine or RibbonCommands.SectionView => _hasDesign,
                 RibbonCommands.EditHole or RibbonCommands.DeleteHole => _hasDesign && _hasHoleSelection,
                 RibbonCommands.ExportPdf or RibbonCommands.ExportDxf or RibbonCommands.CsvSet or
                 RibbonCommands.Schedules or RibbonCommands.MethodTrace or RibbonCommands.Warnings or
-                RibbonCommands.PredictedOutcomes or RibbonCommands.OutputPage or RibbonCommands.Approval or RibbonCommands.FieldResults =>
+                RibbonCommands.PredictedOutcomes or RibbonCommands.OutputPage or RibbonCommands.Approval or RibbonCommands.FieldResults or RibbonCommands.FiringSequence or RibbonCommands.BlastSimulation =>
                     _hasDesign || command == RibbonCommands.FieldResults,
                 _ => true
             };
+
+            if (command == RibbonCommands.SectionView)
+            {
+                bool on = _checkedCommands.Contains(command);
+                button.BackColor = on ? Color.FromArgb(214, 227, 241) : Color.White;
+                button.FlatAppearance.BorderColor = on ? UiPalette.Accent : UiPalette.Border;
+                button.AccessibleName = on ? "Section view, on" : "Section view, off";
+            }
 
             if (command == RibbonCommands.Compute)
             {
                 button.Text = _isStale && _hasDesign ? "Recompute" : "Compute";
                 button.BackColor = _canCompute ? UiPalette.Accent : Color.FromArgb(225, 229, 234);
                 button.ForeColor = _canCompute ? Color.White : UiPalette.MutedText;
+                RefreshButtonIcon(button);
             }
         }
     }
@@ -426,6 +490,11 @@ internal sealed class RibbonShellControl : UserControl
     {
         _groupStrip.SuspendLayout();
         _groupStrip.Controls.Clear();
+        foreach (Button gone in _iconButtons.Keys.Where(b => b.Parent is null).ToList())
+        {
+            _iconButtons.Remove(gone);
+        }
+
         _visibleCommandButtons.Clear();
 
         RibbonTabSpec tab = _tabs.First(t => t.Name.Equals(_selectedTab, StringComparison.OrdinalIgnoreCase));
@@ -526,7 +595,6 @@ internal sealed class RibbonShellControl : UserControl
         {
             Text = spec.Text,
             Tag = spec.Command,
-            Image = IconFactory.Get(spec.Icon, spec.Large ? 28 : 16),
             // Small-button width bumped 116->132 (2026-08-23): "Method Trace" and "Field
             // Results" were getting AutoEllipsis-truncated to "Metho..."/"Field ..." at 116px -
             // found via --screenshot-ui-audit, not guessed. Shorter captions (Warnings,
@@ -562,6 +630,7 @@ internal sealed class RibbonShellControl : UserControl
             UseVisualStyleBackColor = false
         };
         button.FlatAppearance.BorderColor = spec.Command == RibbonCommands.Compute ? UiPalette.Accent : UiPalette.Border;
+        SetButtonIcon(button, spec.Icon, spec.Large ? LargeIconBase : SmallIconBase);
         button.Click += (_, _) => InvokeRibbonCommand(spec.Command);
         _toolTips.SetToolTip(button, spec.Command switch
         {
@@ -573,6 +642,7 @@ internal sealed class RibbonShellControl : UserControl
             RibbonCommands.Recover => "Recover unsaved work of a session that ended without a save",
             RibbonCommands.ImportExplosives or RibbonCommands.ExportExplosives => spec.Text + " of the explosive library",
             RibbonCommands.ImportDetonatorSeries => spec.Text + " into the user library (appears in the MS and LP series lists)",
+            RibbonCommands.SectionView => "Section view (F7): drag the H-H / V-V lines to move the section planes and see the drill holes on that plane. Off by default.",
             RibbonCommands.QuickStart => "Open the quick start guide (a local file, no network)",
             RibbonCommands.ImportRockUnits or RibbonCommands.ExportRockUnits => spec.Text + " of the rock database",
             _ => spec.Text
@@ -595,7 +665,7 @@ internal sealed class RibbonShellControl : UserControl
     internal static int SmallButtonWidth(string text)
     {
         int textWidth = TextRenderer.MeasureText(text, SmallFont).Width;
-        return 16 + 10 + 6 + textWidth + 8;
+        return ScaleForSystemDpi(SmallIconBase) + 10 + 6 + textWidth + 8;
     }
 
     private Button QuickButton(string command, IconId icon, string tooltip)
@@ -603,8 +673,7 @@ internal sealed class RibbonShellControl : UserControl
         Button button = new()
         {
             Tag = command,
-            Image = IconFactory.Get(icon, 16),
-            Width = 24,
+            Width = Math.Max(24, ScaleForSystemDpi(SmallIconBase) + 8),
             Height = QuickRowHeight - 4,
             Margin = new Padding(1, 0, 1, 0),
             FlatStyle = FlatStyle.Flat,
@@ -613,6 +682,7 @@ internal sealed class RibbonShellControl : UserControl
         };
         button.FlatAppearance.BorderColor = Color.White;
         button.FlatAppearance.MouseOverBackColor = UiPalette.PanelHeader;
+        SetButtonIcon(button, icon, SmallIconBase);
         button.Click += (_, _) => CommandInvoked?.Invoke(this, command);
         button.AccessibleName = tooltip;
         _toolTips.SetToolTip(button, tooltip);
@@ -651,7 +721,8 @@ internal sealed class RibbonShellControl : UserControl
         new("Pattern", DesignPhase.Pattern,
         [
             new("Drilling", [Large("Drilling and cut", IconId.Equipment, RibbonCommands.DrillingDetails)]),
-            new("Holes", [Large("Add hole", IconId.AddHole, RibbonCommands.AddHole), Large("Holes on line", IconId.HolesOnLine, RibbonCommands.HolesOnLine), Large("Edit hole", IconId.EditHole, RibbonCommands.EditHole), Large("Delete hole", IconId.DeleteHole, RibbonCommands.DeleteHole)])
+            new("Holes", [Large("Add hole", IconId.AddHole, RibbonCommands.AddHole), Large("Holes on line", IconId.HolesOnLine, RibbonCommands.HolesOnLine), Large("Edit hole", IconId.EditHole, RibbonCommands.EditHole), Large("Delete hole", IconId.DeleteHole, RibbonCommands.DeleteHole)]),
+            new("Inspect", [Large("Section view", IconId.SectionView, RibbonCommands.SectionView)])
         ]),
         new("Charging", DesignPhase.Charging,
         [
@@ -661,7 +732,7 @@ internal sealed class RibbonShellControl : UserControl
         new("Timing", DesignPhase.Timing,
         [
             new("Initiation", [Large("Delays and vibration", IconId.DetonatorSystem, RibbonCommands.FiringDetails)]),
-            new("Tables", [Large("Delay table", IconId.DelayLabels, RibbonCommands.DelayTable)])
+            new("Tables", [Large("Delay table", IconId.DelayLabels, RibbonCommands.DelayTable), Large("Firing sequence", IconId.FiringSimulation, RibbonCommands.FiringSequence), Large("Blast simulation", IconId.FiringSimulation, RibbonCommands.BlastSimulation)])
         ]),
         new("Output", DesignPhase.RoundSheet,
         [

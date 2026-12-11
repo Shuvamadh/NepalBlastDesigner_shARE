@@ -45,6 +45,10 @@ internal sealed class RecoveryDialog : Form
         _list.Items[0].Selected = true;
         _list.DoubleClick += (_, _) => Accept();
         layout.Controls.Add(_list, 0, 1);
+        // UI-58: size the columns from the text (DPI-aware: measured with the list's font), last column takes the rest.
+        _list.Resize += (_, _) => FitColumns();
+        Shown += (_, _) => FitColumns();
+        FitColumns();
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
         Button later = DialogButton("Not now");
@@ -58,6 +62,30 @@ internal sealed class RecoveryDialog : Form
         AcceptButton = open;
         CancelButton = later;
         _list.SelectedIndexChanged += (_, _) => open.Enabled = delete.Enabled = _list.SelectedItems.Count == 1;
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
+    }
+
+    // UI-58
+    private void FitColumns()
+    {
+        if (_list.Columns.Count < 3) return;
+        int pad = TextRenderer.MeasureText("MMM", _list.Font).Width; // generous cell padding that scales with the font/DPI
+        int Measure(int column, string header)
+        {
+            int w = TextRenderer.MeasureText(header, _list.Font).Width;
+            foreach (ListViewItem item in _list.Items)
+                w = Math.Max(w, TextRenderer.MeasureText(item.SubItems[column].Text, _list.Font).Width);
+            return w + pad;
+        }
+
+        int total = _list.ClientSize.Width;
+        int date = Measure(1, "Autosaved");
+        int project = Math.Min(Measure(0, "Project"), (int)(total * 0.40));
+        _list.Columns[0].Width = project;
+        _list.Columns[1].Width = date;
+        _list.Columns[2].Width = Math.Max(total - project - date, TextRenderer.MeasureText("Project file", _list.Font).Width + pad);
     }
 
     private static Button DialogButton(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(90, 28) };

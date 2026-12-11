@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -90,6 +90,12 @@ List<(string Name, Action Test)> tests =
     ("V4 rock classes I-VI map boundaries and Class VI reaches the engine", V4RockClassesReachEngine),
     ("EXP-3: CSV importers read back what the exporters wrote, refuse missing columns, report bad cells, keep old headers", Exp3CsvTests.All),
     ("EXP-5/EXP-6: approval rules, and status, build, library version, disclaimer and stamp on every output", Exp6OutputStampTests.All),
+    ("UI icons: SVG path parser reads compact numbers, implicit pairs and relative commands", IconSetTests.ParserHandlesCompactForms),
+    ("UI icons: SVG arcs convert to circular cubics (F.6.5), packed flags and F.6.6 radius scaling", IconSetTests.ParserArcsAreCircular),
+    ("UI icons: smooth S/T curves reflect the previous control point", IconSetTests.ParserSmoothCurvesReflectControlPoints),
+    ("UI icons: SVG path parser rejects unsupported commands and malformed input", IconSetTests.ParserRejectsUnsupportedInput),
+    ("UI icons: every IconId has an icons.json entry and every path sits on the 24-unit grid", IconSetTests.EveryIconIdHasGeometryOnTheGrid),
+    ("EXP-13: calculation note content - every hole and trace entry present, sources, finite charts, DoED labelled, key steps match the engine", Exp13CalcNoteTests.All),
     ("INF-30: the problem report zip holds project, log, version and screenshot", Inf30ProblemReportTests.All),
     ("EXP-4: drawing sheet honours its scale, places holes, fills the title block and writes a valid vector PDF", Exp4DrawingSheetTests.All),
     ("UI-27: drawing sheet shows manual-edit note and status, group ranges, Stoping triangle", Ui27Tests.All),
@@ -184,6 +190,10 @@ List<(string Name, Action Test)> tests =
     ("DAT-5: shipped explosive/rock CSV files read with the user import readers and round-trip", Dat5LibraryTests.ShippedCsvReadsWithTheUserImportReaders),
     ("DAT-5: no product or rock row is defined in a .cs file; no maker names in templates", Dat5LibraryTests.NoProductOrRockValuesLiveInCode),
     ("ENG-34: delay time follows the detonator - joining a firing group, unknown groups, read-only delay export", Eng34DelayEditTests.Run),
+    ("Firing sequence: events ordered by time and delay, empty holes excluded", FiringSequenceTests.OrderAndEmptyHoles),
+    ("Firing sequence: event charges sum to the charged holes' total", FiringSequenceTests.ChargesSumToTotal),
+    ("Firing sequence: 8 ms cooperation window groups charge per delay", FiringSequenceTests.EightMsGrouping),
+    ("Firing sequence: deterministic, PPV equals the existing scaled-distance law", FiringSequenceTests.DeterministicAndPpvMatchesLaw),
 ];
 
 if (Environment.GetEnvironmentVariable("NBD_DUMP_APPROVED_PATTERNS") == "1")
@@ -193,6 +203,34 @@ if (Environment.GetEnvironmentVariable("NBD_DUMP_APPROVED_PATTERNS") == "1")
     return;
 }
 tests.Add(("Visual regression: approved pattern positions unchanged", VisualRegressionApprovedPatternPositionsUnchanged));
+tests.Add(("SIM: geometry - every hole is a void inside the domain, profile and floor inside the margin", SimulationTests.GeometryHolesAndVoids));
+tests.Add(("SIM: polygon helpers - area, orientation, outward offset, distance", SimulationTests.GeometryPolygonHelpers));
+tests.Add(("SIM: Gmsh script - hole arcs, physical groups, size field", SimulationTests.GeoScriptHasHolesAndPhysicalGroups));
+tests.Add(("SIM: msh v2 parser - nodes, tri/quad cells, wall lines, names, version guard", SimulationTests.MshParserReadsNodesCellsAndLines));
+tests.Add(("SIM: borehole load model - P_det, P_b, decoupling, Duvall-type pulse", SimulationTests.LoadModelFormulas));
+tests.Add(("SIM: deck writer - keywords, input E/nu/rho/UCS, pressure starts at each delay", SimulationTests.DeckWriterKeywordsAndInputs));
+tests.Add(("SIM: solver clock starts at the first initiation, times stay on the design scale", SimulationTests.IdleTimeBeforeFirstInitiationIsSkipped));
+tests.Add(("SIM: solver timeline - piecewise-linear design/solver time map, windows, skipped time", SimulationTests.SolverTimelineMapsDesignAndSolverTime));
+tests.Add(("SIM: quiet-time compression in deck (end time, trace, P-wave warning) and result times", SimulationTests.QuietTimeCompressionInDeckAndResult));
+tests.Add(("SIM: simulated crack reach p90 next to the Holmberg-Persson design radius", SimulationTests.CrackReachNextToDesignRadius));
+tests.Add(("SIM: hole wall pressure becomes outward nodal forces (Radioss 2D has no segment pressure)", SimulationTests.WallPressureBecomesOutwardNodalForces));
+tests.Add(("SIM: deck writer - trace sources, CFL time step, default end time, files", SimulationTests.DeckWriterTraceAndTimeStep));
+tests.Add(("SIM: VTK parser - grid, cells, scalars, vectors", SimulationTests.VtkParserReadsGridAndFields));
+tests.Add(("SIM: result builder - plane mapping, erosion, velocity", SimulationTests.ResultBuilderMapsPlaneAndFlags));
+tests.Add(("SIM: engine output and .out error parsing", SimulationTests.EngineOutputParsing));
+tests.Add(("SIM: tool auto-detect with a fake folder, environment variables", SimulationTests.ToolDetectionWithFakeFolder));
+tests.Add(("SIM: Simulation detail input - mesh size mapping", SimulationDetailTests.MappingValues));
+tests.Add(("SIM: Simulation detail input - JSON round trip, old file loads as Normal", SimulationDetailTests.JsonRoundTripAndOldFile));
+tests.Add(("SIM: Simulation detail input changes no engineering output", SimulationDetailTests.ChangesNoEngineeringOutput));
+tests.Add(("SIM: advanced simulation options - mapping and defaults", SimulationOptionsTests.MappingAndDefaults));
+tests.Add(("SIM: advanced simulation options - JSON round trip, old file loads defaults", SimulationOptionsTests.JsonRoundTripAndOldFile));
+tests.Add(("SIM: advanced simulation options change no engineering output", SimulationOptionsTests.ChangesNoEngineeringOutput));
+tests.Add(("SIM: advanced simulation options - guide entries", SimulationOptionsTests.GuideEntriesExist));
+tests.Add(("SIM: scope filters the loaded holes (cut / cut+stoping / whole round)", SimulationOptionsTests.ScopeFiltersLoadedHoles));
+tests.Add(("SIM: in-situ stress cards and boundary forces in the deck; fixed boundary", SimulationOptionsTests.InSituStressCardsInDeck));
+tests.Add(("SIM: crack-band fracture energy traced and written", SimulationOptionsTests.CrackBandFractureEnergyTraced));
+tests.Add(("SIM: tensile DIF scales the failure strain", SimulationOptionsTests.TensileDifScalesFailureStress));
+tests.Add(("SIM: pulse times, gamma and window reach the deck", SimulationOptionsTests.PulseGammaAndWindowReachTheDeck));
 tests.Add(("DXF sheet layout: blocks inside the frame, no overlaps, 3-12 m faces, both cut methods", DxfSheetLayoutTests.Run));
 tests.Add(("DXF export: balanced SECTION/ENDSEC, integer group codes, EOF terminator, culture-invariant coordinates", DxfExportIsWellFormedAndCultureInvariant));
 tests.Add(("CSV hole schedule: header column count matches every row", CsvHoleScheduleColumnCountsMatchHeader));

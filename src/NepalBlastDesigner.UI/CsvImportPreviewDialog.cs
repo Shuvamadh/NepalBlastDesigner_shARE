@@ -6,6 +6,7 @@ internal sealed class CsvImportPreviewDialog : Form
 {
     public CsvImportPreviewDialog(string title, IReadOnlyList<string> rowDescriptions, IReadOnlyList<string> errors, string report)
     {
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = title;
         Width = 760;
         Height = 560;
@@ -46,5 +47,8 @@ internal sealed class CsvImportPreviewDialog : Form
         Controls.Add(buttons);
         AcceptButton = import.Enabled ? import : null;
         CancelButton = cancel;
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 }

@@ -55,6 +55,9 @@ public sealed class DesignWorkflowDialog : Form
             _stepList.Items[focusIndex].Selected = true;
             _stepList.Items[focusIndex].EnsureVisible();
         }
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 
     private void Build()
@@ -66,9 +69,10 @@ public sealed class DesignWorkflowDialog : Form
             RowCount = 3,
             Padding = new Padding(8)
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        // UI-58: wider step list (was 300) and taller header so the subtitle is not clipped; both scale with DPI via AutoScaleDimensions.
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 360));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         Controls.Add(root);
@@ -76,8 +80,7 @@ public sealed class DesignWorkflowDialog : Form
         Panel header = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(235, 238, 241), Padding = new Padding(10, 6, 10, 6) };
         TableLayoutPanel headerText = new()
         {
-            Dock = DockStyle.Left,
-            Width = 470,
+            Dock = DockStyle.Fill, // UI-58: was a fixed 470 px, which wrapped/clipped the subtitle
             ColumnCount = 1,
             RowCount = 2,
             BackColor = Color.Transparent
@@ -93,7 +96,7 @@ public sealed class DesignWorkflowDialog : Form
         };
         Label subtitle = new()
         {
-            Text = "Project setup -> Geometry -> Geology -> Drilling & Explosives -> Compute -> Results",
+            Text = "Project setup › Geometry › Geology › Drilling & Explosives › Compute › Results", // UI-58: was ASCII arrows
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.TopLeft,
             ForeColor = Color.FromArgb(75, 85, 95),
@@ -110,8 +113,9 @@ public sealed class DesignWorkflowDialog : Form
         _progress.Dock = DockStyle.Right;
         _progress.Width = 290;
         _progress.TextAlign = ContentAlignment.TopRight;
-        header.Controls.Add(_progress);
+        // UI-58: Fill control first so the Right/Bottom docked controls are laid out before it
         header.Controls.Add(headerText);
+        header.Controls.Add(_progress);
         header.Controls.Add(_progressBar);
         root.SetColumnSpan(header, 2);
         root.Controls.Add(header, 0, 0);
@@ -123,6 +127,9 @@ public sealed class DesignWorkflowDialog : Form
         _stepList.Columns.Add("Step", 166);
         _stepList.Columns.Add("Group", 62);
         _stepList.Columns.Add("Status", 70);
+        // UI-58: columns sized from their text; Step takes the remaining width
+        _stepList.Resize += (_, _) => FitStepColumns();
+        Shown += (_, _) => FitStepColumns();
         _stepList.SelectedIndexChanged += (_, _) => RefreshSelectedStep();
         _stepList.DoubleClick += (_, _) => EditSelectedStep();
         root.Controls.Add(_stepList, 0, 1);
@@ -211,6 +218,7 @@ public sealed class DesignWorkflowDialog : Form
             if (status is DesignWorkflowStepStatus.Complete or DesignWorkflowStepStatus.Computed) complete++;
         }
         _progress.Text = $"{complete}/{_steps.Count} workflow steps complete";
+        FitStepColumns(); // UI-58
         if (_stepList.Items.Count > 0)
         {
             selected = Math.Clamp(selected, 0, _stepList.Items.Count - 1);
@@ -225,6 +233,29 @@ public sealed class DesignWorkflowDialog : Form
         _toolTip.SetToolTip(_editNext, hasActionableStep ? "Open the next missing or warning step." : "No missing workflow inputs.");
         _progressBar.Value = _steps.Count == 0 ? 0 : Math.Clamp((int)Math.Round(100.0 * complete / _steps.Count), 0, 100);
         RefreshSelectedStep();
+    }
+
+    // UI-58
+    private void FitStepColumns()
+    {
+        if (_stepList.Columns.Count < 3) return;
+        Font font = _stepList.Font;
+        int pad = TextRenderer.MeasureText("MMM", font).Width;
+        int Widest(int column, string header, IEnumerable<string> extra)
+        {
+            int w = TextRenderer.MeasureText(header, font).Width;
+            foreach (string s in extra) w = Math.Max(w, TextRenderer.MeasureText(s, font).Width);
+            foreach (ListViewItem item in _stepList.Items) w = Math.Max(w, TextRenderer.MeasureText(item.SubItems[column].Text, font).Width);
+            return w + pad;
+        }
+
+        int group = Widest(1, "Group", []);
+        int status = Widest(2, "Status", ["Complete", "Computed", "Warning", "Missing"]);
+        int rest = _stepList.ClientSize.Width - group - status;
+        int stepMin = Widest(0, "Step", []);
+        _stepList.Columns[1].Width = group;
+        _stepList.Columns[2].Width = status;
+        _stepList.Columns[0].Width = Math.Max(rest, stepMin);
     }
 
     private void RefreshSelectedStep()

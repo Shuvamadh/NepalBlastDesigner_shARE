@@ -55,3 +55,6 @@ PRIVATE_*
 # Datasheet downloads belong in the owner reference folder, never in the repo
 reference_library/datasheets/downloads/
 reference_library/datasheets/**/*.pdf
+
+# Simulation tools fetched by scripts/fetch_sim_tools.* (never commit binaries; bundled at publish time)
+third_party/sim-tools/

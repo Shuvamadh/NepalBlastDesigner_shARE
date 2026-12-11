@@ -72,6 +72,10 @@ public sealed class FieldResultForm : Form
         MaximizeBox = true;
         MinimizeBox = false;
         Build();
+        // UI-58: set last. Setting it marks the form for one scaling pass at the next layout; set before the
+        // controls exist, that pass ran before the window had its DPI (factor 1) and the sizes never grew.
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 
     private void Build()

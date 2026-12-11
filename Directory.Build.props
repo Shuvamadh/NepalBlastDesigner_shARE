@@ -9,9 +9,9 @@
        The SDK adds the git commit; BuildId is the vNNN of the dist folder, set by scripts/release.ps1. -->
   <PropertyGroup>
     <Version>0.9.0-beta.1</Version>
-    <Product>RoundCAD</Product>
-    <Company>RoundCAD</Company>
-    <Copyright>Copyright © 2026 the RoundCAD developer. All rights reserved.</Copyright>
+    <Product>TUNDRA</Product>
+    <Company>TUNDRA</Company>
+    <Copyright>Copyright © 2026 the TUNDRA developer. All rights reserved.</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
     <BuildId Condition="'$(BuildId)' == ''">dev</BuildId>
   </PropertyGroup>

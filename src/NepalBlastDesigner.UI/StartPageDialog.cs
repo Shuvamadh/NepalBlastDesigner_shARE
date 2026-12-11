@@ -50,7 +50,7 @@ internal sealed class StartPageDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = BodyFont;
         BackColor = UiPalette.Panel;
-        ClientSize = new Size(720, 440);
+        ClientSize = new Size(720, 480); // UI-58: room for the four cards below the title (the last one was cut)
 
         Label title = new()
         {
@@ -76,21 +76,43 @@ internal sealed class StartPageDialog : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
+            RowCount = 1,
             Padding = new Padding(24, 8, 24, 8)
         };
         columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
         columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
 
+        columns.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
         FlowLayoutPanel actions = new()
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false
         };
+        Panel actionHost = new() { Dock = DockStyle.Fill, AutoScroll = true };
+        // UI-58: cards take the column's width (they were a fixed 300 px and stopped short of the recent list).
+        void FitActionCards()
+        {
+            foreach (Button card in actions.Controls)
+            {
+                int width = Math.Max(1, actions.ClientSize.Width - card.Margin.Horizontal - 4);
+                int inset = card.LogicalToDeviceUnits(8);
+                int textWidth = Math.Max(1, width - card.Padding.Horizontal - inset);
+                Size caption = TextRenderer.MeasureText(card.Text, card.Font, new Size(textWidth, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                card.Size = new Size(width, Math.Max(card.LogicalToDeviceUnits(64), caption.Height + card.Padding.Vertical + inset));
+            }
+        }
+        actions.Resize += (_, _) => FitActionCards();
+        Shown += (_, _) => FitActionCards();
         actions.Controls.Add(ActionButton("Start from a template", "Six Nepal design-basis templates give a complete starting design.", StartPageChoice.Template, primary: true));
         actions.Controls.Add(ActionButton("Blank project", "Define the section and each design step yourself.", StartPageChoice.Blank, primary: false));
         actions.Controls.Add(ActionButton("Open a project...", "Open a saved project file.", StartPageChoice.OpenProject, primary: false));
         actions.Controls.Add(ActionButton("Open the demo design", "A complete example you can compute straight away.", StartPageChoice.OpenDemo, primary: false));
+        actionHost.Controls.Add(actions);
 
         Label recentTitle = new()
         {
@@ -113,10 +135,14 @@ internal sealed class StartPageDialog : Form
             e.SuppressKeyPress = true;
             OpenSelectedRecent();
         };
-        recentHost.Controls.Add(_recent);
         Control recentColumn = new Panel { Dock = DockStyle.Fill };
-        if (_recent.Items.Count == 0)
+        if (_recent.Items.Count > 0)
         {
+            recentHost.Controls.Add(_recent);
+        }
+        else
+        {
+            _recent.Dispose();
             recentHost.Controls.Add(new Label
             {
                 Text = "No recent projects yet.",
@@ -125,31 +151,39 @@ internal sealed class StartPageDialog : Form
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter
             });
-            recentHost.Controls.SetChildIndex(recentHost.Controls[^1], 0);
         }
         recentColumn.Controls.Add(recentHost);
         recentColumn.Controls.Add(recentTitle);
-        columns.Controls.Add(actions, 0, 0);
+        columns.Controls.Add(actionHost, 0, 0);
         columns.Controls.Add(recentColumn, 1, 0);
 
-        Panel bottom = new() { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(24, 0, 24, 0) };
+        TableLayoutPanel bottom = new()
+        {
+            Dock = DockStyle.Bottom,
+            Height = 48,
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(24, 9, 24, 9)
+        };
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _showAtStartup.Checked = UserPreferences.ShowStartPage;
-        _showAtStartup.Location = new Point(24, 14);
+        _showAtStartup.Anchor = AnchorStyles.Left;
+        _showAtStartup.Margin = Padding.Empty;
         Button close = new()
         {
             Text = "Close",
-            Width = 96,
-            Height = 30,
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.White,
             ForeColor = UiPalette.Text,
-            DialogResult = DialogResult.Cancel,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(720 - 24 - 96, 9)
+            DialogResult = DialogResult.Cancel
         };
         close.FlatAppearance.BorderColor = UiPalette.Border;
-        bottom.Controls.Add(_showAtStartup);
-        bottom.Controls.Add(close);
+        bottom.Controls.Add(_showAtStartup, 0, 0);
+        bottom.Controls.Add(close, 1, 0);
         CancelButton = close;
 
         Controls.Add(columns);
@@ -157,6 +191,9 @@ internal sealed class StartPageDialog : Form
         Controls.Add(tagline);
         Controls.Add(title);
         FormClosing += (_, _) => UserPreferences.ShowStartPage = _showAtStartup.Checked;
+        DialogScreenFit.Attach(this);
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
     }
 
     public StartPageChoice Choice { get; private set; } = StartPageChoice.None;
@@ -170,8 +207,8 @@ internal sealed class StartPageDialog : Form
         {
             Text = text + "\n" + hint,
             Width = 300,
-            Height = 66,
-            Margin = new Padding(0, 0, 0, 10),
+            Height = 64,
+            Margin = new Padding(0, 0, 0, 8),
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(12, 0, 8, 0),
             FlatStyle = FlatStyle.Flat,

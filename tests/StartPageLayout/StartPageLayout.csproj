@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);SMOKES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/NepalBlastDesigner.UI/StartPageDialog.cs" Link="StartPageDialog.cs" />
+    <Compile Include="../../src/NepalBlastDesigner.UI/DialogScreenFit.cs" Link="DialogScreenFit.cs" />
+    <Compile Include="../../src/NepalBlastDesigner.Core/Branding.cs" Link="Branding.cs" />
+    <Compile Include="../../src/NepalBlastDesigner.UI/UiPalette.cs" Link="UiPalette.cs" />
+  </ItemGroup>
+</Project>

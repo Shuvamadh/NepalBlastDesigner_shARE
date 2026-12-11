@@ -54,6 +54,20 @@ public static class UserPreferences
         set { _data.ShowStartPage = value; Save(); }
     }
 
+    /// <summary>Blast simulation: folder of the user-installed OpenCourant package. Empty = not configured.</summary>
+    public static string OpenCourantFolder
+    {
+        get => _data.OpenCourantFolder;
+        set { _data.OpenCourantFolder = value ?? ""; Save(); }
+    }
+
+    /// <summary>Blast simulation: path of the user-installed Gmsh executable. Empty = not configured.</summary>
+    public static string GmshExecutable
+    {
+        get => _data.GmshExecutable;
+        set { _data.GmshExecutable = value ?? ""; Save(); }
+    }
+
     public static bool RibbonCollapsed
     {
         get => _data.RibbonCollapsed;
@@ -134,5 +148,7 @@ public static class UserPreferences
         public string AcceptedLicenceVersion { get; set; } = "";
         public List<string> RecentProjects { get; set; } = [];
         public bool ShowStartPage { get; set; } = true;
+        public string OpenCourantFolder { get; set; } = "";
+        public string GmshExecutable { get; set; } = "";
     }
 }

@@ -4,7 +4,7 @@ using NepalBlastDesigner.Core;
 namespace NepalBlastDesigner.Data;
 
 /// <summary>
-/// DAT-6: the user library. One JSON file per Windows user in the RoundCAD data folder (<see cref="AppPaths.DataRoot"/>),
+/// DAT-6: the user library. One JSON file per Windows user in the TUNDRA data folder (<see cref="AppPaths.DataRoot"/>),
 /// shared by every project. It holds only the rows the user added or edited; the shipped rows stay in the program
 /// (DAT-5) and are merged in on load. A shipped row is never edited in place: editing it stores a user copy that wins
 /// by name, and the shipped ids stay reserved so a user row never takes one.

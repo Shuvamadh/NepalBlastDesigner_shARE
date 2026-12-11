@@ -16,6 +16,12 @@
     <ProjectReference Include="..\..\src\NepalBlastDesigner.Data\NepalBlastDesigner.Data.csproj" />
     <ProjectReference Include="..\..\src\NepalBlastDesigner.Intelligence\NepalBlastDesigner.Intelligence.csproj" />
     <ProjectReference Include="..\..\src\NepalBlastDesigner.Export\NepalBlastDesigner.Export.csproj" />
+    <ProjectReference Include="..\..\src\NepalBlastDesigner.Simulation\NepalBlastDesigner.Simulation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The icon path parser is pure geometry (no WinForms), so the test harness compiles the UI source file directly. -->
+    <Compile Include="..\..\src\NepalBlastDesigner.UI\SvgPathParser.cs" Link="SvgPathParser.cs" />
   </ItemGroup>
 
   <ItemGroup>

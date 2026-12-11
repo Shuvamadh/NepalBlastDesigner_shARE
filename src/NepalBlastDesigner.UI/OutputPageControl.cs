@@ -23,6 +23,8 @@ internal sealed class OutputPageControl : UserControl
     private readonly TabPage _roundSheetPage = new("Round Sheet");
     private readonly Drill3DViewControl _view3D = new();
     private const string View3DTabName = "3D View";
+    private readonly SimulationViewControl _simulation = new();
+    internal const string SimulationTabName = "Simulation";
     private readonly Panel _actions;
     private string _passportHtml = "";
     private bool _stale;
@@ -78,12 +80,13 @@ internal sealed class OutputPageControl : UserControl
         _modes.TabPages.Add(Page("Passport", _passport));
         _modes.TabPages.Add(Page("Calculation Note", _trace));
         _modes.TabPages.Add(Page(View3DTabName, _view3D));
+        _modes.TabPages.Add(Page(SimulationTabName, _simulation));
         _modes.SelectedIndexChanged += (_, _) =>
         {
             RenderPassportIfSelected();
             UpdateWatermark();
             // The bar above acts on the Round Sheet; the Drawing Sheet and 3D View tabs carry their own toolbars.
-            _actions.Visible = _modes.SelectedTab != _modelPage && _modes.SelectedTab != _drawingSheetPage && _modes.SelectedTab?.Text != View3DTabName;
+            _actions.Visible = _modes.SelectedTab != _modelPage && _modes.SelectedTab != _drawingSheetPage && _modes.SelectedTab?.Text != View3DTabName && _modes.SelectedTab?.Text != SimulationTabName;
             ActiveModeChanged?.Invoke(this, EventArgs.Empty);
         };
 
@@ -102,7 +105,7 @@ internal sealed class OutputPageControl : UserControl
     public event EventHandler? PrintRequested;
     public event EventHandler? ActiveModeChanged;
 
-    /// <summary>All output tabs in order: Model, Round Sheet, Drawing Sheet, Passport, Calculation Note, 3D View.</summary>
+    /// <summary>All output tabs in order: Model, Round Sheet, Drawing Sheet, Passport, Calculation Note, 3D View, Simulation.</summary>
     public IReadOnlyList<string> ModeNames => _modes.TabPages.Cast<TabPage>().Select(p => p.Text).ToArray();
     public string ActiveMode => _modes.SelectedTab?.Text ?? "Model";
 
@@ -124,15 +127,21 @@ internal sealed class OutputPageControl : UserControl
         _drawingSheet.LoadDesign(design);
         FillTrace(design);
         _view3D.LoadDesign(design);
+        _simulation.LoadDesign(design);
         _passportHtml = HtmlReportExporter.BuildString(design);
         SetStale(stale);
         _modes.SelectedIndex = 0;
     }
 
+    /// <summary>Simulation detail changed; applies to the next simulation run without recomputing the design.</summary>
+    public void SetSimulationDetail(SimulationDetail detail) => _simulation.SetDetail(detail);
+    public void EditSimulationOptions(Action<DesignInput> edit) => _simulation.EditOptions(edit);
+
     public void SetStale(bool stale)
     {
         _stale = stale;
         _drawingSheet.Stale = stale;
+        _simulation.SetStale(stale);
         UpdateWatermark();
     }
 
@@ -176,12 +185,18 @@ internal sealed class OutputPageControl : UserControl
         page.Controls.Add(content);
     }
 
+    private static int SystemIconSize()
+    {
+        using Graphics g = Graphics.FromHwnd(IntPtr.Zero);
+        return (int)Math.Round(16 * g.DpiX / 96f);
+    }
+
     private static Button ActionButton(string text, IconId icon, Action click)
     {
         Button button = new()
         {
             Text = text,
-            Image = IconFactory.Get(icon, 16),
+            Image = IconFactory.Get(icon, SystemIconSize()), // UI-58: 16 px at 100 %, scaled with the screen
             AutoSize = true,
             Height = 26,
             TextImageRelation = TextImageRelation.ImageBeforeText,

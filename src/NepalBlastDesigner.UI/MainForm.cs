@@ -128,6 +128,23 @@ public sealed partial class MainForm : Form
         // text descenders and buttons at 125%+ scaling.
         AutoScaleMode = AutoScaleMode.Dpi;
         _phaseProperties.ApplyInputEdit = ApplyPhasePanelEdit;
+        _phaseProperties.ApplySimulationDetail = detail =>
+        {
+            if (_input.SimulationDetail == detail) return;
+            _input.SimulationDetail = detail;
+            if (_design is not null) _design.Input.SimulationDetail = detail;
+            _outputPage.SetSimulationDetail(detail);
+            MarkDirty();
+            _statusText.Text = $"Simulation detail set to {detail}. The blast design is unchanged.";
+        };
+        _phaseProperties.ApplySimulationOption = (edit, message) =>
+        {
+            edit(_input);
+            if (_design is not null) edit(_design.Input);
+            _outputPage.EditSimulationOptions(edit);
+            MarkDirty();
+            _statusText.Text = message + " The blast design is unchanged.";
+        };
         _phaseProperties.OpenDetailDialog = key =>
         {
             switch (key)
@@ -157,6 +174,7 @@ public sealed partial class MainForm : Form
         }
         KeyPreview = true; // lets ProcessCmdKey catch Esc before controls eat it
         _canvas.SheetFurnitureEnabled = false;
+        _canvas.SectionViewChanged += (_, _) => OnSectionViewChanged();
         _canvas.HoleSelected += (_, hole) => SelectHole(hole);
         _canvas.HoleEditRequested += (_, hole) => { SelectHole(hole); EditSelectedHole(); };
         _canvas.HoleLineCompleted += (_, pts) => PlaceHolesOnLine(pts.P1, pts.P2);
@@ -502,6 +520,9 @@ public sealed partial class MainForm : Form
                 _canvas.SetMeasureMode(true);
                 _statusText.Text = "Measure/dimension: click two points on the tunnel section.";
                 break;
+            case RibbonCommands.SectionView:
+                ToggleSectionView();
+                break;
             case RibbonCommands.StagedExcavation:
                 OpenStagedExcavation();
                 break;
@@ -619,6 +640,10 @@ public sealed partial class MainForm : Form
             case RibbonCommands.Mono:
                 SelectPhase(DesignPhase.Timing);
                 SetCanvasView(CanvasViewMode.Delay);
+                break;
+            case RibbonCommands.FiringSequence:
+            case RibbonCommands.BlastSimulation:
+                ShowSimulationTab();
                 break;
             case RibbonCommands.Compute:
                 Compute();
@@ -858,6 +883,12 @@ public sealed partial class MainForm : Form
         ctx.Items.Add("Hole on line...",   null, (_, _) => StartHoleOnLineTool());
         ctx.Items.Add(new ToolStripSeparator());
         ctx.Items.Add("Zoom fit",          null, (_, _) => _canvas.ZoomToFit());
+        ctx.Items.Add(new ToolStripMenuItem("Section view", null, (_, _) => ToggleSectionView())
+        {
+            Checked = _canvas.SectionViewEnabled,
+            ShortcutKeyDisplayString = "F7",
+            ToolTipText = "Drag the H-H / V-V lines to move the section planes"
+        });
         ctx.Items.Add(new ToolStripSeparator());
         ctx.Items.Add("Pattern view",      null, (_, _) => SetCanvasView(CanvasViewMode.Pattern));
         ctx.Items.Add("Charging view",     null, (_, _) => SetCanvasView(CanvasViewMode.Charging));
@@ -1049,6 +1080,18 @@ public sealed partial class MainForm : Form
         _outputPage.LoadDesign(_design, _designStale);
         _outputPage.SelectMode("Round Sheet");
         _statusText.Text = _designStale ? "Round Sheet - stale, recompute required." : "Round Sheet";
+    }
+
+    private void ShowSimulationTab()
+    {
+        if (_design is null)
+        {
+            MessageBox.Show(this, "Compute a blast design before opening the simulation.", "Simulation", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        _outputPage.LoadDesign(_design, _designStale);
+        _outputPage.SelectMode(OutputPageControl.SimulationTabName);
+        _statusText.Text = _designStale ? "Simulation - stale, recompute required." : "Simulation";
     }
 
     private void ShowDesignView()
@@ -1441,6 +1484,8 @@ public sealed partial class MainForm : Form
             copy.Rows[index].DefaultCellStyle.Font = row.DefaultCellStyle.Font;
         }
         window.Controls.Add(copy);
+        window.AutoScaleMode = AutoScaleMode.Dpi; // UI-58: scale the 1100x650 pop-out with the screen
+        window.AutoScaleDimensions = new SizeF(96F, 96F);
         window.Show(this);
     }
 
@@ -1454,6 +1499,47 @@ public sealed partial class MainForm : Form
         ForeColor = Color.FromArgb(45, 58, 68),
         BackColor = Color.FromArgb(232, 236, 240)
     };
+
+    // UI-58: column Name stays the code name (looked up elsewhere); HeaderText is the friendly label with units.
+    private static readonly Dictionary<string, (string Header, bool Numeric)> FriendlyHeaders = new()
+    {
+        ["Group"] = ("Group", false), ["Holes"] = ("Holes", true), ["Drilling_m"] = ("Drilling (m)", true),
+        ["Charge_kg"] = ("Charge (kg)", true), ["BottomCharge_kg"] = ("Bottom charge (kg)", true),
+        ["ColumnCharge_kg"] = ("Column charge (kg)", true), ["BottomCart"] = ("Bottom cartridges", true),
+        ["ColumnCart"] = ("Column cartridges", true), ["Avg_kg_per_hole"] = ("Average per hole (kg)", true),
+        ["Stem_m"] = ("Stemming (m)", true), ["Remarks"] = ("Remarks", false),
+        ["Zone"] = ("Zone", false), ["Subsection"] = ("Subsection", false), ["Burden_m"] = ("Burden (m)", true),
+        ["Spacing_m"] = ("Spacing (m)", true), ["Rows"] = ("Rows", true), ["DrillingLength_m"] = ("Drilling length (m)", true),
+        ["Explosive"] = ("Explosive", false), ["CartridgeDia_mm"] = ("Cartridge dia (mm)", true),
+        ["CartridgesPerHole"] = ("Cartridges per hole", true), ["ChargePerHole_kg"] = ("Charge per hole (kg)", true),
+        ["BottomChargePerHole_kg"] = ("Bottom charge per hole (kg)", true), ["ColumnChargePerHole_kg"] = ("Column charge per hole (kg)", true),
+        ["Notes"] = ("Notes", false),
+        ["Use"] = ("Use", false), ["Method"] = ("Method", false), ["Supported_Cuts"] = ("Supported cuts", false),
+        ["Cut_Used"] = ("Cut used", false), ["Explosive_kg"] = ("Explosive (kg)", true),
+        ["SpecificCharge_kg_m3"] = ("Specific charge (kg/m³)", true), ["SpecificDrilling_m_m3"] = ("Specific drilling (m/m³)", true),
+        ["MaxDelayCharge_kg"] = ("Max charge per delay (kg)", true), ["PPV_mm_s"] = ("PPV (mm/s)", true),
+        ["Warnings"] = ("Warnings", false), ["Status"] = ("Status", false),
+        ["Seq"] = ("Seq.", true), ["Delay"] = ("Delay #", true), ["Time_ms"] = ("Time (ms)", true), ["Interval_ms"] = ("Interval (ms)", true),
+        ["Detonator"] = ("Detonator", false), ["Hole_Count"] = ("Holes", true), ["Groups"] = ("Groups", false),
+        ["Hole_IDs"] = ("Hole IDs", false), ["Max_Charge_OK"] = ("Max charge OK", false), ["PPV_OK"] = ("PPV OK", false),
+        ["Sequence_Check"] = ("Sequence check", false), ["Action"] = ("Action", false),
+        ["No"] = ("No.", true), ["Type"] = ("Type", false), ["Geometry_m"] = ("Geometry (m)", false),
+        ["Length_or_Radius_m"] = ("Length / radius (m)", true)
+    };
+
+    private static void ApplyFriendlyHeaders(DataGridView grid)
+    {
+        foreach (DataGridViewColumn column in grid.Columns)
+        {
+            if (!FriendlyHeaders.TryGetValue(column.Name, out (string Header, bool Numeric) map)) continue;
+            column.HeaderText = map.Header;
+            DataGridViewContentAlignment align = map.Numeric ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft;
+            column.HeaderCell.Style.Alignment = align;
+            column.DefaultCellStyle.Alignment = align;
+        }
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.True; // wrap instead of clipping at high DPI
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+    }
 
     private static void ConfigureReadOnlyGrid(DataGridView grid)
     {
@@ -2194,7 +2280,8 @@ public sealed partial class MainForm : Form
     private void UpdateCanvasCoordinateStatus(CanvasCoordinateEventArgs e)
     {
         string measure = e.MeasuredLength is null ? "" : $" | Measure {e.MeasuredLength.Value:F3} m";
-        _statusText.Text = $"Shape local X {e.LocalX:F3} m, Y {e.LocalY:F3} m | Insertion point = 0,0{measure}";
+        string sectionHint = _canvas.SectionViewEnabled ? " | Drag the H-H / V-V lines to move the section planes" : "";
+        _statusText.Text = $"Shape local X {e.LocalX:F3} m, Y {e.LocalY:F3} m | Insertion point = 0,0{measure}{sectionHint}";
     }
 
     private void LoadSelectedExplosive()
@@ -2551,6 +2638,8 @@ public sealed partial class MainForm : Form
         prompt.Controls.AddRange([saveBtn, cancelBtn]);
         prompt.AcceptButton = saveBtn;
         prompt.CancelButton = cancelBtn;
+        prompt.AutoScaleMode = AutoScaleMode.Dpi; // UI-58: 96-dpi layout, scaled to the screen (set after the controls)
+        prompt.AutoScaleDimensions = new SizeF(96F, 96F);
 
         if (prompt.ShowDialog(this) != DialogResult.OK) return;
         string name = nameBox.Text.Trim();
@@ -3386,6 +3475,32 @@ public sealed partial class MainForm : Form
         UpdateModelTree();
     }
 
+    /// <summary>Section view is off by default and per session: it is a review aid, not part of the design file.</summary>
+    private void ToggleSectionView()
+    {
+        if (_design is null)
+        {
+            _statusText.Text = "Compute a blast design first, then switch the section view on.";
+            return;
+        }
+        bool enable = !_canvas.SectionViewEnabled;
+        if (enable)
+        {
+            ShowDesignView();
+            SetCanvasView(CanvasViewMode.Pattern);
+        }
+        _canvas.SectionViewEnabled = enable;
+    }
+
+    private void OnSectionViewChanged()
+    {
+        bool on = _canvas.SectionViewEnabled;
+        _ribbon.SetCommandChecked(RibbonCommands.SectionView, on);
+        _statusText.Text = on
+            ? "Section view on: drag the H-H / V-V lines to move the section planes (arrow keys nudge, double-click resets)."
+            : "Section view off.";
+    }
+
     private void SetCanvasView(CanvasViewMode mode)
     {
         _canvas.SetViewMode(mode);
@@ -3614,6 +3729,7 @@ public sealed partial class MainForm : Form
     {
         _chargingGrid.Columns.Clear();
         foreach (string col in new[] { "Group", "Holes", "Drilling_m", "Charge_kg", "BottomCharge_kg", "ColumnCharge_kg", "BottomCart", "ColumnCart", "Avg_kg_per_hole", "Stem_m", "Remarks" }) _chargingGrid.Columns.Add(col, col);
+        ApplyFriendlyHeaders(_chargingGrid); // UI-58: friendly headers with units, wrapped, numeric columns right-aligned
         _chargingGrid.Rows.Clear();
         foreach (IGrouping<HoleGroupType, BlastHole> group in d.Pattern.Holes.GroupBy(h => h.Group).OrderBy(g => g.Key.ToString()))
         {
@@ -3657,6 +3773,7 @@ public sealed partial class MainForm : Form
         {
             _zoneOutputGrid.Columns.Add(col, col);
         }
+        ApplyFriendlyHeaders(_zoneOutputGrid); // UI-58
         _zoneOutputGrid.Rows.Clear();
 
         GeometryResult geometry = GeometryCalculator.Compute(d.Input);
@@ -3806,6 +3923,7 @@ public sealed partial class MainForm : Form
         {
             _methodComparisonGrid.Columns.Add(col, col);
         }
+        ApplyFriendlyHeaders(_methodComparisonGrid); // UI-58
         _methodComparisonGrid.Rows.Clear();
 
         foreach (BlastDesignMethodInfo info in BlastDesignMethodCatalog.All)
@@ -3877,7 +3995,7 @@ public sealed partial class MainForm : Form
                 SafeFileName($"{Str("ProjectName", input.ProjectName)}_{Str("Chainage", input.Chainage)}_method_comparison_{DateTime.Now:yyyyMMdd}") + ".csv", out string path)) return;
 
         List<string> lines = [];
-        lines.Add(string.Join(",", _methodComparisonGrid.Columns.Cast<DataGridViewColumn>().Select(c => Csv(c.HeaderText))));
+        lines.Add(string.Join(",", _methodComparisonGrid.Columns.Cast<DataGridViewColumn>().Select(c => Csv(c.Name)))); // UI-58: CSV keeps the machine column names
         foreach (DataGridViewRow row in _methodComparisonGrid.Rows)
         {
             if (row.IsNewRow) continue;
@@ -3918,6 +4036,7 @@ public sealed partial class MainForm : Form
         {
             _delayGrid.Columns.Add(col, col);
         }
+        ApplyFriendlyHeaders(_delayGrid); // UI-58
         _delayGrid.Rows.Clear();
         IReadOnlyList<DelayReviewRow> delayRows = DelayReviewCsvExporter.BuildRows(d);
         for (int index = 0; index < delayRows.Count; index++)
@@ -3976,6 +4095,7 @@ public sealed partial class MainForm : Form
     {
         _constructionGrid.Columns.Clear();
         foreach (string col in new[] { "No", "Type", "Geometry_m", "Length_or_Radius_m", "Notes" }) _constructionGrid.Columns.Add(col, col);
+        ApplyFriendlyHeaders(_constructionGrid); // UI-58
         _constructionGrid.Rows.Clear();
         List<ConstructionEntity> entities = _canvas.GetConstructionEntities();
         for (int i = 0; i < entities.Count; i++)
@@ -4299,6 +4419,8 @@ public sealed partial class MainForm : Form
         prompt.Controls.AddRange([okBtn, cancelBtn]);
         prompt.AcceptButton = okBtn;
         prompt.CancelButton = cancelBtn;
+        prompt.AutoScaleMode = AutoScaleMode.Dpi; // UI-58: 96-dpi layout, scaled to the screen (set after the controls)
+        prompt.AutoScaleDimensions = new SizeF(96F, 96F);
         return prompt.ShowDialog(this) == DialogResult.OK ? commentBox.Text.Trim() : null;
     }
 

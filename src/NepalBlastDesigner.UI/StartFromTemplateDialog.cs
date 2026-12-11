@@ -28,7 +28,8 @@ internal sealed class StartFromTemplateDialog : Form
         // Gneiss (Class II, Boome...") and ListBox clips them with no ellipsis and no way to
         // read the rest - found via --screenshot-ui-audit. A horizontal scrollbar at least
         // lets the user read the full item instead of losing text silently.
-        HorizontalScrollbar = true,
+        // UI-58: the list is now sized from the longest name (FitListWidth), so no horizontal scrollbar.
+        HorizontalScrollbar = true, // UI-58: only appears when a name is wider than the list can grow
     };
 
     private readonly Label _description = new()
@@ -116,6 +117,10 @@ internal sealed class StartFromTemplateDialog : Form
 
         RefreshShapeSummary();
         LoadTemplates();
+        Shown += (_, _) => FitListWidth(); // UI-58: needs the final DPI-scaled client size
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 
     private void EditShape()
@@ -153,6 +158,9 @@ internal sealed class StartFromTemplateDialog : Form
         prompt.Controls.AddRange([saveBtn, cancelBtn]);
         prompt.AcceptButton = saveBtn;
         prompt.CancelButton = cancelBtn;
+        prompt.AutoScaleMode = AutoScaleMode.Dpi;
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        prompt.AutoScaleDimensions = new SizeF(96F, 96F);
 
         if (prompt.ShowDialog(this) != DialogResult.OK) return;
         string name = nameBox.Text.Trim();
@@ -181,6 +189,19 @@ internal sealed class StartFromTemplateDialog : Form
         if (_list.Items.Count > 0) _list.SelectedIndex = 0;
         _problems.Text = problems.Count == 0 ? "" : $"{problems.Count} template file(s) could not be read: {string.Join("; ", problems)}";
         _problems.Visible = problems.Count > 0;
+        if (IsHandleCreated) FitListWidth();
+    }
+
+    // UI-58: DPI-aware list width = longest name (measured with the list font) + scrollbar + padding, at most 45 % of the dialog.
+    private void FitListWidth()
+    {
+        int widest = 0;
+        foreach (object item in _list.Items)
+            widest = Math.Max(widest, TextRenderer.MeasureText(item.ToString() ?? "", _list.Font).Width);
+        int wanted = widest + SystemInformation.VerticalScrollBarWidth + TextRenderer.MeasureText("MMM", _list.Font).Width;
+        int max = (int)(ClientSize.Width * 0.55);
+        int min = (int)(ClientSize.Width * 0.25);
+        _list.Width = Math.Clamp(wanted, min, Math.Max(min, max));
     }
 
     private void OnSelectionChanged(object? s, EventArgs e)

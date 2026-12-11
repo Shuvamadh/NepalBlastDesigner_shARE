@@ -318,7 +318,11 @@ public sealed partial class BlastCanvasControl : Control
             DrawModernProfile(e.Graphics, input, map, pal);
         }
         if (!SheetFurnitureEnabled) DrawDraftEntities(e.Graphics, g, map);
-        if (SectionPanesVisible) DrawMovableSectionLines(e.Graphics, input, g, map);
+        if (SectionPanesVisible)
+        {
+            if (SheetFurnitureEnabled) DrawMovableSectionLines(e.Graphics, input, g, map);
+            else DrawModernSectionLines(e.Graphics, input, map, pal);
+        }
 
         if (_design is null)
         {
@@ -359,6 +363,13 @@ public sealed partial class BlastCanvasControl : Control
         // it still draws every label at its fixed offset with no collision check, so
         // sheet_*.png output stays pixel-identical to before this change.
         List<PendingHoleLabel> pendingLabels = [];
+        // Interactive section view: the holes the H-H / V-V planes cut get a ring in the plane's colour.
+        HashSet<string>? sliceH = null, sliceV = null;
+        if (!SheetFurnitureEnabled && SectionPanesVisible)
+        {
+            sliceH = SectionSliceHoles(_design, horizontal: true).Select(x => x.HoleId).ToHashSet(StringComparer.Ordinal);
+            sliceV = SectionSliceHoles(_design, horizontal: false).Select(x => x.HoleId).ToHashSet(StringComparer.Ordinal);
+        }
         List<RectangleF> markerRects = [.. obstacles];
         foreach (BlastHole h in _design.Pattern.Holes)
         {
@@ -376,6 +387,11 @@ public sealed partial class BlastCanvasControl : Control
             if (!SheetFurnitureEnabled)
             {
                 DrawHoleSymbol(e.Graphics, h.Group, p, r, pal.Adjust(c), pal);
+                if (sliceH is not null && sliceV is not null)
+                {
+                    bool inH = sliceH.Contains(h.HoleId), inV = sliceV.Contains(h.HoleId);
+                    if (inH || inV) DrawSectionSliceHalo(e.Graphics, p, r, inH, inV, pal);
+                }
                 bool hovered = string.Equals(_hoverHoleId, h.HoleId, StringComparison.Ordinal);
                 if (hovered)
                 {
@@ -477,6 +493,10 @@ public sealed partial class BlastCanvasControl : Control
         {
             DrawSectionElevation(e.Graphics, _design);
             DrawVerticalSection(e.Graphics, _design);
+        }
+        else if (!SheetFurnitureEnabled && SectionPanesVisible)
+        {
+            DrawModernSectionPanes(e.Graphics, _design, pal);
         }
         // Title block and legend/delay table appear on every sheet (UI_REDESIGN_SPEC_V2.md sec. 6).
         if (SheetFurnitureEnabled)
@@ -600,7 +620,9 @@ public sealed partial class BlastCanvasControl : Control
                  && TryHitSectionLine(e.Location, out SectionLineDrag sectionDrag))
         {
             _sectionLineDrag = sectionDrag;
-            Cursor = sectionDrag == SectionLineDrag.Horizontal ? Cursors.HSplit : Cursors.VSplit;
+            _lastSectionLine = sectionDrag;
+            Focus(); // arrow keys nudge the line just grabbed
+            Cursor = SectionCursor(sectionDrag);
         }
         else if (e.Button == MouseButtons.Left && !_measureMode
                  && _draftTool == CanvasDraftTool.None
@@ -724,9 +746,14 @@ public sealed partial class BlastCanvasControl : Control
         }
         if (!_measureMode && _draftTool == CanvasDraftTool.None && _viewMode == CanvasViewMode.Pattern && _design is not null)
         {
-            Cursor = TryHitSectionLine(e.Location, out SectionLineDrag sectionDrag)
-                ? sectionDrag == SectionLineDrag.Horizontal ? Cursors.HSplit : Cursors.VSplit
-                : Cursors.Default;
+            bool overLine = TryHitSectionLine(e.Location, out SectionLineDrag sectionDrag);
+            Cursor = overLine ? SectionCursor(sectionDrag) : Cursors.Default;
+            SectionLineDrag hoverLine = overLine ? sectionDrag : SectionLineDrag.None;
+            if (hoverLine != _hoverSectionLine)
+            {
+                _hoverSectionLine = hoverLine;
+                if (!SheetFurnitureEnabled) Invalidate();
+            }
         }
     }
 
@@ -808,6 +835,7 @@ public sealed partial class BlastCanvasControl : Control
         {
             if (sectionDrag == SectionLineDrag.Horizontal) _horizontalSectionY = 0;
             else _verticalSectionX = 0;
+            _lastSectionLine = sectionDrag;
             _suppressNextClick = true;
             Invalidate();
             return;
@@ -908,13 +936,13 @@ public sealed partial class BlastCanvasControl : Control
     private PointF ScreenToWorld(Point point, GeometryResult g) =>
         new((point.X - _pan.X) / _scale, (float)(-(point.Y - _pan.Y) / _scale));
 
-    private bool SectionPanesVisible => SheetFurnitureEnabled && _design is not null && _viewMode == CanvasViewMode.Pattern;
+    private bool SectionPanesVisible => (SheetFurnitureEnabled || _sectionViewEnabled) && _design is not null && _viewMode == CanvasViewMode.Pattern;
 
     private Rectangle MainDrawingArea()
     {
         int titleBlockReserve = SheetFurnitureEnabled && _design is not null ? TitleBlockH + SectionPaneGap : 0;
-        int rightReserve = SectionPanesVisible ? CrossSvW + SectionPaneGap : 0;
-        int bottomReserve = (SectionPanesVisible ? HorizSvH + SectionPaneGap : 0) + titleBlockReserve;
+        int rightReserve = SectionPanesVisible ? (SheetFurnitureEnabled ? CrossSvW : ModernSectionRightW) + SectionPaneGap : 0;
+        int bottomReserve = (SectionPanesVisible ? (SheetFurnitureEnabled ? HorizSvH : ModernSectionBottomH) + SectionPaneGap : 0) + titleBlockReserve;
         int width = Math.Max(80, ClientSize.Width - RulerLeft - rightReserve);
         int height = Math.Max(80, ClientSize.Height - RulerTop - bottomReserve);
         return new Rectangle(RulerLeft, RulerTop, width, height);
@@ -2134,16 +2162,11 @@ public sealed partial class BlastCanvasControl : Control
         graphics.DrawLine(toePen, bottom.X, bottom.Y - 4, bottom.X, bottom.Y + 4);
     }
 
-    internal static Color GroupColor(HoleGroupType group) => group switch
-    {
-        HoleGroupType.Cut => Color.FromArgb(205, 48, 48),
-        HoleGroupType.Empty => Color.FromArgb(0, 132, 180),
-        HoleGroupType.Stoping => Color.FromArgb(210, 164, 0),
-        HoleGroupType.Contour => Color.FromArgb(40, 145, 70),
-        HoleGroupType.Lifter => Color.FromArgb(48, 93, 190),
-        HoleGroupType.Auxiliary => Color.FromArgb(128, 78, 155),
-        _ => Color.Gray
-    };
+    /// <summary>Hole-group colours come from the shared RoundCadPalette, so the face view, the calculation note and the
+    /// drawings use the same colour per group. Relief holes keep their own blue, which reads on both canvas themes.</summary>
+    internal static Color GroupColor(HoleGroupType group) => group == HoleGroupType.Empty
+        ? Color.FromArgb(0, 132, 180)
+        : ColorTranslator.FromHtml(RoundCadPalette.ForGroup(group));
 
     private Color HoleColor(BlastHole hole, double maxCharge)
     {

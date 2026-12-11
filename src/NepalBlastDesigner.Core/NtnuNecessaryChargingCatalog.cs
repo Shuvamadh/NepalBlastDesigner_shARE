@@ -198,6 +198,24 @@ public static class NtnuNecessaryChargingCatalog
         };
     }
 
+    /// <summary>Cross-section range (m2) over which the curve(s) read for this blastability were plotted (Medium: both).
+    /// Used to redraw Figs. 4.1-4.3 in reports; same range test as <see cref="IsInPlottedRange"/>.</summary>
+    public static (double Min, double Max) PlottedAreaRangeM2(SprBlastability spr, bool anfo, double holeDiameterMm = 48.0)
+    {
+        (Curve poor, Curve good) = Curves(anfo, holeDiameterMm);
+        return spr switch
+        {
+            SprBlastability.Poor => (poor.PlottedMin, poor.PlottedMax),
+            SprBlastability.Good => (good.PlottedMin, good.PlottedMax),
+            _ => (Math.Max(poor.PlottedMin, good.PlottedMin), Math.Min(poor.PlottedMax, good.PlottedMax))
+        };
+    }
+
+    /// <summary>Drilled-length range (m) over which the kbl charging inset read by <see cref="KblCharging"/> was plotted
+    /// (the input is clamped to it).</summary>
+    public static (double Min, double Max) KblChargingPlottedRangeM(double holeDiameterMm = 48.0, bool anfo = false) =>
+        UsesFig43(holeDiameterMm, anfo) ? (Kbl43PlottedMin, Kbl43PlottedMax) : (KblPlottedMin, KblPlottedMax);
+
     private static (Curve Poor, Curve Good) Curves(bool anfo, double holeDiameterMm) =>
         UsesFig43(holeDiameterMm, anfo) ? (s_fig43Poor, s_fig43Good)
         : anfo ? (s_fig42Poor, s_fig42Good) : (s_fig41Poor, s_fig41Good);

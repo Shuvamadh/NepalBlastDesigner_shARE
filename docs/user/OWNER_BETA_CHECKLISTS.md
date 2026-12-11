@@ -1,11 +1,11 @@
-# Owner beta checklists: RoundCAD 0.9.0-beta.1
+# Owner beta checklists: TUNDRA 0.9.0-beta.1
 
 Status as of 2026-12-09. One checklist per owner item. Tick each step, then write the record where it says.
 
 Where the definitions come from:
 - VAL-1, VAL-2, VAL-3: `PRODUCT_BACKLOG.md` rows 103 to 105, and `docs/TICKETS_2026-11.md`.
 - UI-30, VAL-10, VAL-11, REL-2, OD-20: no row in `PRODUCT_BACKLOG.md` or `TICKETS_2026-11.md`. Their definitions are in `docs/BETA_PLAN_2026-12-04.md` (sections 3, 4, 6, 8 and the exit criteria table).
-- The beta zip comes from `scripts/publish_beta.ps1`: self-contained, one folder, no .pdb, no smoke switch, zipped as `dist\RoundCAD-v<N>-win-x64.zip`. There is no `dist` folder in the repo now (confirm which build to test).
+- The beta zip comes from `scripts/publish_beta.ps1`: self-contained, one folder, no .pdb, no smoke switch, zipped as `dist\TUNDRA-v<N>-win-x64.zip`. There is no `dist` folder in the repo now (confirm which build to test).
 
 ---
 
@@ -15,12 +15,12 @@ Definition: install test on a clean PC or VM at 100, 125 and 150 percent scaling
 
 1. Use a clean Windows 10 or 11 PC or VM with no .NET installed. Write down the OS build and the scaling setting.
 2. Copy the beta zip to it. Unzip it into a new empty folder. Do not run the program from inside the zip.
-3. Run `RoundCAD-v<N>-win-x64\NepalBlastDesigner.UI.exe`. If SmartScreen appears, write down its exact text and what you clicked. The exe is not code-signed (VAL-11 partial run, 2026-12-10), so expect SmartScreen: click More info, then Run anyway.
+3. Run `TUNDRA-v<N>-win-x64\NepalBlastDesigner.UI.exe`. If SmartScreen appears, write down its exact text and what you clicked. The exe is not code-signed (VAL-11 partial run, 2026-12-10), so expect SmartScreen: click More info, then Run anyway.
 4. On first start, tick the disclaimer and licence box, then click Start. Note whether the licence text shows.
 5. Open **File > Demo round**, press F5, and check that the drawing, Warnings and Method Trace tabs fill in.
 6. In **Output > Export**, write a PDF, a DXF and a CSV set. Open each file and note any clipped text.
 7. In **Output > Support**, click **Quick start** and check it opens (it opens in Notepad if no .md program is set).
-8. Click **Report a problem**, choose a folder, and check one zip is written. A crash log, if any, is `RoundCAD.crash.log` beside the exe or in `%LOCALAPPDATA%\RoundCAD`; that folder only appears after a crash. Nothing is sent over a network.
+8. Click **Report a problem**, choose a folder, and check one zip is written. A crash log, if any, is `TUNDRA.crash.log` beside the exe or in `%LOCALAPPDATA%\TUNDRA`; that folder only appears after a crash. Nothing is sent over a network.
 9. Repeat steps 2 to 8 at 125 and 150 percent scaling. Look for clipped text or a hidden button (KNOWN_ISSUES item 8).
 10. Record: PC or VM, OS, scaling, pass or fail for each step, and the exact text of any problem. Save the checklist in `verification/`.
 
@@ -29,7 +29,7 @@ Definition: install test on a clean PC or VM at 100, 125 and 150 percent scaling
 Definition: one real round designed on the candidate build and checked by a person, hole by hole. Record: a signed note in `verification/`. The tolerance is not set in the repo (confirm with the owner before you start).
 
 1. Pick one real round. Write its inputs down before you open the program: section, rock class, rig, hole diameter, explosive, detonator series, planned advance.
-2. Enter the inputs in RoundCAD using QUICK_START sections 3 to 7. Do not copy values from another project.
+2. Enter the inputs in TUNDRA using QUICK_START sections 3 to 7. Do not copy values from another project.
 3. Press F5. Read every warning. No Error may remain (QUICK_START section 8).
 4. Open **Method Trace**. Note any line labelled as an engineering approximation, such as the floor band rows (KNOWN_ISSUES item 3).
 5. Compare with your own hand design: hole count per zone (cut, invert, contour, row nearest, easers, lifters), drilled length, charge per hole, total kg, specific charge and firing order.

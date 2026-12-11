@@ -1,6 +1,6 @@
 # Warning codes
 
-Every warning RoundCAD can raise has a code. This list is generated from `src/NepalBlastDesigner.Core/WarningCodeCatalog.cs`; do not edit it by hand.
+Every warning TUNDRA can raise has a code. This list is generated from `src/NepalBlastDesigner.Core/WarningCodeCatalog.cs`; do not edit it by hand.
 A test fails when this file differs from the registry. To refresh it run: `dotnet tests/NepalBlastDesigner.Engine.Tests/bin/Release/net8.0/NepalBlastDesigner.Engine.Tests.dll --write-warning-codes-doc`.
 
 Severity: Info is a note, Warning needs your review before you release the round, Error means the design is not fit to use as it stands. Phase is the design step where you fix the cause.

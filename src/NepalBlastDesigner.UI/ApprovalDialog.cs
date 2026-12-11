@@ -82,6 +82,9 @@ internal sealed class ApprovalDialog : Form
         _by.TextChanged += (_, _) => Check();
         _confirm.CheckedChanged += (_, _) => Check();
         Check();
+        // UI-58: set last so the scaling pass runs once the window has its DPI
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DialogScreenFit.Attach(this);
     }
 
     private void Check()

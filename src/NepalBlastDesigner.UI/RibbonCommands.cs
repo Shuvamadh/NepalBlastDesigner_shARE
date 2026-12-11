@@ -19,6 +19,7 @@ internal static class RibbonCommands
     public const string TunnelInclination = nameof(TunnelInclination);
     public const string AddDimension = nameof(AddDimension);
     public const string Measure = nameof(Measure);
+    public const string SectionView = nameof(SectionView);
     public const string StagedExcavation = nameof(StagedExcavation);
     public const string RockMassQuality = nameof(RockMassQuality);
     public const string DrillingDetails = nameof(DrillingDetails);
@@ -71,6 +72,8 @@ internal static class RibbonCommands
     public const string MaxChargeDelay = nameof(MaxChargeDelay);
     public const string PpvPresets = nameof(PpvPresets);
     public const string FiringSimulation = nameof(FiringSimulation);
+    public const string FiringSequence = nameof(FiringSequence);
+    public const string BlastSimulation = nameof(BlastSimulation);
     public const string Step = nameof(Step);
     public const string DelayLabels = nameof(DelayLabels);
     public const string SequenceLines = nameof(SequenceLines);

@@ -15,7 +15,7 @@ public static class ProblemReport
     public const string ProjectFolder = "project/";
     public const string LogFolder = "logs/";
 
-    public static string DefaultFileName() => $"RoundCAD_problem_report_{DateTime.Now:yyyyMMdd_HHmmss}.zip";
+    public static string DefaultFileName() => $"TUNDRA_problem_report_{DateTime.Now:yyyyMMdd_HHmmss}.zip";
 
     /// <summary>Version, build, commit and library version, one item per line.</summary>
     public static string VersionText(string? notes = null)
@@ -38,7 +38,7 @@ public static class ProblemReport
         List<string> logs = [];
         try
         {
-            string beside = Path.Combine(AppContext.BaseDirectory, "RoundCAD.crash.log");
+            string beside = Path.Combine(AppContext.BaseDirectory, "TUNDRA.crash.log");
             if (File.Exists(beside)) logs.Add(beside);
             if (Directory.Exists(AppPaths.LogRoot))
                 logs.AddRange(Directory.GetFiles(AppPaths.LogRoot, "*.log"));

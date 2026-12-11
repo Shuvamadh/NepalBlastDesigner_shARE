@@ -176,6 +176,30 @@ public static class DesignInputGuide
         Add("ContourQualityTargetSetting", "Contour quality target", "", null, null, InputUse.RecordOnly,
             "not yet read by the charging engine. Contour charging is set by Contour charging mode in Drilling & Cut.",
             "Intended perimeter quality (normal, smooth, presplit). Stored with the design for the record.");
+        Add("SimulationDetail", "Simulation detail", "", null, null, InputUse.Workflow,
+            "mesh size of the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Mesh resolution for the Simulation tab: Coarse, Normal or Fine. Fine is slower (about 4x Normal) but resolves cracks better.");
+        Add("SimulationScope", "Simulation scope", "", null, null, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Which charged holes the Simulation tab fires: Whole round (default), Cut and stoping, or Cut only. Stoping includes the auxiliary easer holes; the row nearest the contour, contour and lifter holes are left unloaded in the smaller scopes. Quicker for a first check. Engineering choice, no published default.");
+        Add("SimulationPulseRiseTimeUs", "Pulse rise time (simulation)", "us", 10, 200, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Rise time constant of the Duvall-type borehole pressure pulse (Duvall 1953). Default 50 us is an engineering approximation, not site calibrated; no published range is claimed.");
+        Add("SimulationPulseDecayTimeUs", "Pulse decay time (simulation)", "us", 200, 5000, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Decay time constant of the Duvall-type borehole pressure pulse (Duvall 1953). Default 1000 us is an engineering approximation, not site calibrated; no published range is claimed.");
+        Add("SimulationDecouplingGamma", "Decoupling exponent gamma (simulation)", "", 1.2, 1.4, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Gas expansion exponent in the decoupling pressure reduction (d_c/d_h)^(2 gamma). Default 1.2; Jimeno, Jimeno and Carcedo (1995) and Persson, Holmberg and Lee (1994) use 1.2 to 1.4.");
+        Add("SimulationTensileDif", "Tensile strength increase (simulation)", "", 1, 3, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Dynamic increase factor on the tensile strength for the strain-rate effect. Default 1.0 (static, conservative). Rock tensile strength rises with strain rate (Zhang and Zhao 2014, Rock Mech Rock Eng 47(4); DIF review in ROCDYN-3, 2018); factors above 1 are a user choice.");
+        Add("SimulationWindowAfterDelayMs", "Window after each delay (simulation)", "ms", 5, 50, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Simulated time after each distinct charged delay before the quiet time is skipped. Default 10 ms, enough for the waves to cross the model about twice (engineering approximation).");
+        Add("SimulationOuterBoundary", "Outer boundary (simulation)", "", null, null, InputUse.Workflow,
+            "the Simulation tab only. It changes no hole, charge, delay or check.",
+            "Non-reflecting (default) lets stress waves leave the model; Fixed holds the outer edge and reflects them (OpenCourant /BCS/NRF or /BCS).");
         Add("OverbreakAllowance", "Overbreak allowance", "m", 0, 0.5, InputUse.Checks, "overbreak and excavated-volume checks.", "Expected average overbreak beyond the theoretical line.");
         Add("ExcavationMethod", "Excavation method", "", null, null, InputUse.Checks, "Auto cut recommendation (shaft sinking) and reports.", "Full face, top heading and bench, pilot and slash, or shaft sinking.");
 

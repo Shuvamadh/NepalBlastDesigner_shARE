@@ -67,7 +67,7 @@ public static class WarningCodeCatalog
         System.Text.StringBuilder sb = new();
         string Cell(string text) => text.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
         sb.Append("# Warning codes\n\n");
-        sb.Append("Every warning RoundCAD can raise has a code. This list is generated from `src/NepalBlastDesigner.Core/WarningCodeCatalog.cs`; do not edit it by hand.\n");
+        sb.Append("Every warning TUNDRA can raise has a code. This list is generated from `src/NepalBlastDesigner.Core/WarningCodeCatalog.cs`; do not edit it by hand.\n");
         sb.Append("A test fails when this file differs from the registry. To refresh it run: `dotnet tests/NepalBlastDesigner.Engine.Tests/bin/Release/net8.0/NepalBlastDesigner.Engine.Tests.dll --write-warning-codes-doc`.\n\n");
         sb.Append("Severity: Info is a note, Warning needs your review before you release the round, Error means the design is not fit to use as it stands. ");
         sb.Append("Phase is the design step where you fix the cause.\n\n");

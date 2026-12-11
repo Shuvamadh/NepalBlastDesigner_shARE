@@ -17,6 +17,9 @@ internal static class EngineeringDialogStyle
 
     internal static void Apply(Form form, string heading, string description, Button primaryButton)
     {
+        // UI-58: the dialogs are built in 96-dpi pixels. Without AutoScaleDimensions the scale factor is 1, so at
+        // 150 % only the fonts grew and every fixed size (dialog, rows, header) stayed small and clipped text.
+        form.AutoScaleDimensions = new SizeF(96F, 96F);
         form.AutoScaleMode = AutoScaleMode.Dpi;
         form.Font = new Font("Segoe UI", 9f);
         form.BackColor = Window;
@@ -78,10 +81,35 @@ internal static class EngineeringDialogStyle
         header.Controls.Add(title);
         header.Controls.Add(accent);
 
+        // UI-58: the sizes above are 96-dpi estimates. Once the dialog has its real DPI and width, size the
+        // title and the header from the fonts as drawn, so neither the title descenders nor the last line of
+        // the description is cut at 125-200 % or when the dialog is resized.
+        bool fitting = false;
+        void FitHeader()
+        {
+            if (fitting || header.Width <= 0) return;
+            fitting = true;
+            try
+            {
+                int lineGap = Math.Max(2, title.Font.Height / 6);
+                title.Height = title.Font.Height + lineGap;
+                int textWidth = Math.Max(100, header.ClientSize.Width - header.Padding.Horizontal - accent.Width - note.Padding.Horizontal);
+                Size noteSize = TextRenderer.MeasureText(description, note.Font, new Size(textWidth, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                int wanted = header.Padding.Vertical + title.Height + note.Padding.Vertical + noteSize.Height + lineGap;
+                if (header.Height != wanted) header.Height = wanted;
+            }
+            finally { fitting = false; }
+        }
+        form.Load += (_, _) => FitHeader();
+        header.SizeChanged += (_, _) => FitHeader();
+        form.DpiChanged += (_, _) => form.BeginInvoke(FitHeader);
+
         form.Controls.Add(body);
         form.Controls.Add(header);
         StyleTree(body);
         StylePrimaryButton(primaryButton);
+        DialogScreenFit.Attach(form);
     }
 
     internal static bool ShowValidation(Form owner, string subject, IEnumerable<string> errors)

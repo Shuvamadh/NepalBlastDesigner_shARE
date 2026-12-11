@@ -1,9 +1,9 @@
-# RoundCAD quick start
+# TUNDRA quick start
 
 This guide takes you through one complete round, from an empty project to an approved set of drawings.
 It needs about 30 minutes the first time. You need no other document.
 
-RoundCAD works offline. It never sends anything over a network.
+TUNDRA works offline. It never sends anything over a network.
 It supports your judgment. It does not replace it. A qualified blasting engineer must check every result before it is used on site.
 
 ## 1. Before you start
@@ -11,7 +11,7 @@ It supports your judgment. It does not replace it. A qualified blasting engineer
 - Have these facts ready: tunnel shape and size, planned advance per round (metres), rock type and rock quality (Q or RMR), drill rig, hole diameter, the explosive you will load, and the detonator series in your magazine.
 - Start the program. The first time, you read the disclaimer and licence and tick the box. Click **Start**.
 - To see how a finished round looks first, open the **File** menu and choose **Demo round**. It fills every input with demo values. Press **F5** to calculate. Then choose **File > New** to start your own.
-- Save early. Use **File > Save as...** and choose a folder you can find again. RoundCAD saves two files together (a project file and a database file). Keep them together.
+- Save early. Use **File > Save as...** and choose a folder you can find again. TUNDRA saves two files together (a project file and a database file). Keep them together.
 
 ## 2. The screen
 
@@ -65,7 +65,7 @@ To add many explosives at once, use **File > Import > Explosive library CSV...**
 1. Click **Delays and vibration**. The **Initiation and vibration** dialog opens.
 2. Choose the short-delay (MS) series for the cut and the long-period (LP) series for the rest.
 3. If your series is not in the list, add it with **File > Import > Detonator series CSV...** (see section 11). Or enter the numbers as a custom series.
-4. If your magazine has only some numbers, enter them as site stock. RoundCAD then uses only those numbers and warns if it runs short.
+4. If your magazine has only some numbers, enter them as site stock. TUNDRA then uses only those numbers and warns if it runs short.
 5. Enter the vibration limit data if the dialog asks for it.
 6. Click **OK**. Open **Delay table** to see the firing order.
 
@@ -96,7 +96,7 @@ Every file carries a stamp: status, build, library version and the disclaimer. A
 1. In the **Output** tab, under **Review**, click **Approval**. The **Approval of This Round** dialog opens.
 2. Read the status. It is **Draft**, **Pending review** or **Approved**.
 3. Enter your name and a note. Tick the box that says you are a qualified blasting engineer and have checked the round. Click **Set status**.
-4. RoundCAD refuses approval while the round has Error warnings or uses an unverified or retired product.
+4. TUNDRA refuses approval while the round has Error warnings or uses an unverified or retired product.
 5. If you recalculate or edit a hole, the status goes back to **Draft**. Export again after you approve.
 
 ## 11. Adding a detonator series by CSV
@@ -118,7 +118,7 @@ Copy the times from the box label or datasheet. You are responsible for them.
 ## 12. If something goes wrong: Report a problem
 
 1. In the **Output** tab, under **Support**, click **Report a problem**.
-2. Choose a folder. RoundCAD writes one zip file with your project, the logs, the version and a screenshot.
+2. Choose a folder. TUNDRA writes one zip file with your project, the logs, the version and a screenshot.
 3. Nothing is sent. Send the zip to the developer yourself.
 
 If the program ends before you save, start it again. A **Recover** dialog offers your last autosave. You can also choose **File > Recover work...**.
