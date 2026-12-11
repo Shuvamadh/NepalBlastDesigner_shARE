@@ -19,7 +19,7 @@ internal sealed class AboutDialog : Form
         Icon = AppIcon;
         Font = new Font("Segoe UI", 9f);
         ClientSize = new Size(640, 560);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable; // resizable: on some screens the content came out wider than the window
         StartPosition = mustAccept ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
         MinimizeBox = false;
         MaximizeBox = false;
@@ -50,16 +50,17 @@ internal sealed class AboutDialog : Form
         layout.Controls.Add(licenceBox, 0, 2);
 
         // Anchored, not docked: a docked AutoSize flow panel in an AutoSize row collapsed to zero height, hiding Start/Exit.
-        FlowLayoutPanel buttons = new() { Anchor = AnchorStyles.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
+        // Left-aligned: on a friend's 125 % laptop the right edge was cut off, taking Start with it.
+        FlowLayoutPanel buttons = new() { Anchor = AnchorStyles.Left, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 8, 0, 0) };
         Button ok = new() { Text = mustAccept ? "Start" : "Close", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.OK };
         if (mustAccept)
         {
-            _agree = new CheckBox { Text = "I have read the disclaimer and the evaluation licence, and I agree.", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+            _agree = new CheckBox { Text = "I have read the disclaimer and the evaluation licence, and I agree (then press Start or Enter).", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
             _agree.CheckedChanged += (_, _) => ok.Enabled = _agree.Checked;
             ok.Enabled = false;
             layout.Controls.Add(_agree, 0, 3);
             Button exit = new() { Text = "Exit", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.Cancel };
-            buttons.Controls.AddRange([exit, ok]);
+            buttons.Controls.AddRange([ok, exit]);
             CancelButton = exit;
         }
         else
