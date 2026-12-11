@@ -40,7 +40,7 @@ design a blast with the delay numbers already on site, next to the program's own
 - Dyno Nobel NONEL MS 1.1B (ms11b) lists 27 nominal times (0-500 ms in 25 ms steps, then 600-1000 ms)
   but no delay numbers or scatter, so it is not a numbered series here; type it as a custom series.
 - Datasheet library: `reference_library/datasheets/` (sources list + `scripts/fetch_datasheets.py`,
-  agent `.claude/agents/datasheet-librarian.md`). PDFs live in the owner's reference folder only.
+). PDFs live in the owner's reference folder only.
 - Rocks: Panthee, Khanal & Singh (2016) J. Nepal Geol. Soc. 50:39-50 Table 2 (Kulekhani III);
   Shrestha et al. (2025) J. Nepal Hydrogeol. Assoc. 2(1):45-65 Table 2; mi from Marinos & Hoek (2000).
 - Explosives: Solar Industries TDS Superpower 80, EX-1866 Rev. 01 (06.06.2018).

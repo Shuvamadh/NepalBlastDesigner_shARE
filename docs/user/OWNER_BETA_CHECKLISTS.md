@@ -35,7 +35,7 @@ Definition: one real round designed on the candidate build and checked by a pers
 5. Compare with your own hand design: hole count per zone (cut, invert, contour, row nearest, easers, lifters), drilled length, charge per hole, total kg, specific charge and firing order.
 6. Go hole by hole through the Delay table and the Charging table. Tick each hole on a printed copy.
 7. Set the tolerance before you compare. Example: hole count exact, charge per hole within your site limit. Write it in the note.
-8. Do not change the program to match the round. Record each difference instead. Engineering values are not tuned to a target (CLAUDE.md, core rules).
+8. Do not change the program to match the round. Record each difference instead. Engineering values are not tuned to a target (engineering standards).
 9. Write the signed note: round ID, date, inputs, each difference with its hole number, the engineer's name, the decision (accept, change or reject) and the signature. Save it in `verification/`.
 
 ## 3. REL-2 and OD-20: testers and licence (decision points)
