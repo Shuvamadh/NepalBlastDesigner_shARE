@@ -45,15 +45,16 @@ internal sealed class AboutDialog : Form
         TextBox licenceBox = new()
         {
             Text = $"DISCLAIMER{Environment.NewLine}{Environment.NewLine}{Branding.DisclaimerText}{Environment.NewLine}{Environment.NewLine}{LicenceText}",
-            ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 8), TabStop = false
+            ReadOnly = true, Multiline = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 8), TabStop = false
         };
         layout.Controls.Add(licenceBox, 0, 2);
 
-        FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
+        // Anchored, not docked: a docked AutoSize flow panel in an AutoSize row collapsed to zero height, hiding Start/Exit.
+        FlowLayoutPanel buttons = new() { Anchor = AnchorStyles.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
         Button ok = new() { Text = mustAccept ? "Start" : "Close", AutoSize = true, MinimumSize = new Size(90, 28), DialogResult = DialogResult.OK };
         if (mustAccept)
         {
-            _agree = new CheckBox { Text = "I have read the disclaimer and the evaluation licence, and I agree.", AutoSize = true };
+            _agree = new CheckBox { Text = "I have read the disclaimer and the evaluation licence, and I agree.", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
             _agree.CheckedChanged += (_, _) => ok.Enabled = _agree.Checked;
             ok.Enabled = false;
             layout.Controls.Add(_agree, 0, 3);
