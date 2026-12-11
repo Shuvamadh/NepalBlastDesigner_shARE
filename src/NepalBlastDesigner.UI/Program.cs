@@ -1,4 +1,4 @@
-﻿using NepalBlastDesigner.Core;
+using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Core.Geometry;
 using NepalBlastDesigner.Data;
 using NepalBlastDesigner.Engine;
@@ -12,6 +12,29 @@ namespace NepalBlastDesigner.UI;
 
 static class Program
 {
+    /// <summary>
+    /// UI-64: on a 3840x2400 laptop at 250 % the per-monitor layout came out wider than its windows (first-run
+    /// Start button cut off). Above 175 % the app runs DPI-unaware with GDI scaling (= Windows "System (Enhanced)"):
+    /// laid out at 100 % and scaled by Windows, text stays sharp, nothing clips. TUNDRA_DPI=native keeps per-monitor.
+    /// </summary>
+    private static void ApplyVeryHighDpiFallback()
+    {
+        string? mode = Environment.GetEnvironmentVariable("TUNDRA_DPI");
+        if (string.Equals(mode, "native", StringComparison.OrdinalIgnoreCase)) return;
+        int dpi = 96;
+        try
+        {
+            using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop\WindowMetrics");
+            if (key?.GetValue("AppliedDPI") is int applied && applied > 0) dpi = applied;
+        }
+        catch (Exception)
+        {
+            return; // unknown scale: keep the normal per-monitor mode
+        }
+        if (dpi > 168 || string.Equals(mode, "gdi", StringComparison.OrdinalIgnoreCase))
+            Application.SetHighDpiMode(HighDpiMode.DpiUnawareGdiScaled);
+    }
+
     /// <summary>
     ///  The main entry point for the application.
     /// </summary>
@@ -28,6 +51,7 @@ static class Program
             (args[0].StartsWith("--smoke", StringComparison.OrdinalIgnoreCase) ||
              args[0].StartsWith("--screenshot", StringComparison.OrdinalIgnoreCase));
 #endif
+        ApplyVeryHighDpiFallback();
         if (MainForm.UnattendedMode)
         {
             // Smokes and screenshots keep their hands off the user's preferences, templates and autosaves.
