@@ -2355,6 +2355,10 @@ static class Program
                         CaptureDialog(form, Path.Combine(outputDir, $"ribbon_{viewport.Width}x{viewport.Height}_{safeTab}.png"), closeAfterCapture: false);
                     }
                     CaptureLayoutStates(form, outputDir, viewport);
+                    typeof(MainForm).GetMethod("SetModelTreeVisible", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                        .Invoke(form, [true, false]);
+                    Application.DoEvents();
+                    CaptureDialog(form, Path.Combine(outputDir, $"layout_{viewport.Width}x{viewport.Height}_model_tree.png"), closeAfterCapture: false);
                     CloseWithoutPrompt(form);
                 }
 

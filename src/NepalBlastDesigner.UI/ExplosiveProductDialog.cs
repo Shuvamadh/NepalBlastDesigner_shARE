@@ -25,11 +25,8 @@ public sealed class ExplosiveProductDialog : Form
         StartPosition = FormStartPosition.CenterParent;
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildLibraryTab());
-        tabs.TabPages.Add(BuildProductTab());
-        tabs.TabPages.Add(BuildCartridgeTab());
-        tabs.TabPages.Add(BuildSuitabilityTab());
-        tabs.TabPages.Add(BuildDerivedTab());
+        TabPage libraryPage = BuildLibraryTab(), productPage = BuildProductTab(), cartridge = BuildCartridgeTab();
+        tabs.TabPages.AddRange([libraryPage, productPage, cartridge, BuildSuitabilityTab(), BuildDerivedTab()]);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button ok = new() { Text = "Apply", Width = 96 };
@@ -44,6 +41,19 @@ public sealed class ExplosiveProductDialog : Form
         CancelButton = cancel;
         EngineeringDialogStyle.Apply(this, "Round explosive",
             "Select the main explosive product for the round. The engine varies charge quantity and stemming by hole zone; a different product per zone can be set in Charging Adjustments, Products by Zone.", ok);
+        // Mockup: ticks and one-line summaries in the page list; a template product is flagged until a datasheet backs it.
+        void Summaries()
+        {
+            ExplosiveProduct p;
+            try { p = Read(); } catch (Exception) { return; }
+            bool verified = p.VerificationStatus is VerificationStatus.DatasheetVerified or VerificationStatus.SupplierConfirmed;
+            EngineeringDialogStyle.SetPageStatus(libraryPage, verified ? PageStatus.Ok : PageStatus.Warning, verified ? "verified" : "not verified");
+            EngineeringDialogStyle.SetPageStatus(productPage, string.IsNullOrWhiteSpace(p.ProductName) ? PageStatus.Todo : PageStatus.Ok,
+                string.IsNullOrWhiteSpace(p.ProductName) ? "name needed" : $"{p.Density:0} kg/m³");
+            EngineeringDialogStyle.SetPageStatus(cartridge, PageStatus.Ok, $"Ø {p.CartridgeDiameter:0.#} mm");
+        }
+        Summaries();
+        tabs.SelectedIndexChanged += (_, _) => Summaries();
     }
 
     // UI-61: the library page is a grid of products with a filter, the derived values of the highlighted product for
@@ -192,7 +202,7 @@ public sealed class ExplosiveProductDialog : Form
                   p.ExplosiveType.ToString().Contains(text, StringComparison.OrdinalIgnoreCase) ||
                   p.CartridgeDiameter.ToString("0.###", CultureInfo.InvariantCulture).Contains(text, StringComparison.OrdinalIgnoreCase)))
                 continue;
-            int row = _libraryGrid.Rows.Add(p.ToString(), p.ExplosiveType.ToString(),
+            int row = _libraryGrid.Rows.Add(p.ToString(), ModelTreePanel.Words(p.ExplosiveType.ToString()),
                 p.Density.ToString("N0", CultureInfo.InvariantCulture), p.CartridgeDiameter.ToString("0.##", CultureInfo.InvariantCulture),
                 p.VOD.ToString("N0", CultureInfo.InvariantCulture), p.RWS.ToString("0.#", CultureInfo.InvariantCulture),
                 p.WaterResistance.ToString(), ProductStatus.Label(p.VerificationStatus));

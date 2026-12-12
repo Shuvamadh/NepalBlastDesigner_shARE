@@ -90,6 +90,33 @@ internal sealed class ModelTreePanel : UserControl
         };
         Controls.Add(_tree);
         Controls.Add(_header);
+        _layers.Controls.Add(_layerGrid);
+        _layers.Controls.Add(TechnicalChrome.CapsHeader("LAYERS"));
+        Controls.Add(_layers);
+        _layers.Visible = false;
+    }
+
+    private readonly Panel _layers = new() { Dock = DockStyle.Bottom, BackColor = Color.White };
+    private readonly TableLayoutPanel _layerGrid = new() { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(6, 2, 4, 4), BackColor = Color.White };
+
+    /// <summary>Mockup: drawing layer switches under the tree. The caller binds each box to the canvas.</summary>
+    public void SetLayerControls(IReadOnlyList<CheckBox> boxes)
+    {
+        _layerGrid.Controls.Clear();
+        _layerGrid.ColumnStyles.Clear();
+        _layerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        _layerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        int rows = (boxes.Count + 1) / 2;
+        _layerGrid.RowCount = rows;
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            boxes[i].AutoSize = true;
+            boxes[i].Margin = new Padding(2, 2, 2, 2);
+            _layerGrid.Controls.Add(boxes[i], i % 2, i / 2);
+        }
+        int rowHeight = (boxes.Count > 0 ? boxes[0].PreferredSize.Height : Font.Height) + 4;
+        _layers.Height = rows * rowHeight + _layerGrid.Padding.Vertical + Font.Height + 14;
+        _layers.Visible = boxes.Count > 0;
     }
 
     /// <summary>Key of the design-input node that was double-clicked: round, section, rock, drilling, explosive, timing, sheets.</summary>
@@ -120,9 +147,9 @@ internal sealed class ModelTreePanel : UserControl
         Add(round, new NodeInfo("section", "Section", $"{input.Width:0.###} × {input.Height:0.###} m"), ref objects);
 
         int rockClass = BlastabilityMapper.ResolveRockClass(input);
-        string rockClassText = rockClass > 0 ? BlastabilityMapper.DescribeRockClass(rockClass) : "class pending";
+        string rockClassText = rockClass > 0 ? $"Class {Roman(rockClass)}" : "class pending";
         string q = input.QValue > 0 ? $" · Q {input.QValue:0.###}" : "";
-        Add(round, new NodeInfo("rock", "Rock mass", $"{input.RockType} · {rockClassText}{q}"), ref objects);
+        Add(round, new NodeInfo("rock", "Rock mass", $"{Words(input.RockType.ToString())} · {rockClassText}{q}"), ref objects);
 
         string drilled = "";
         if (design is not null)
@@ -130,7 +157,7 @@ internal sealed class ModelTreePanel : UserControl
             double max = design.Pattern.Holes.Where(h => !h.IsEmpty).Select(h => h.Length).DefaultIfEmpty(0).Max();
             if (max > 0) drilled = $" · {max:0.##} m";
         }
-        Add(round, new NodeInfo("drilling", "Drilling", $"{input.DrillingEquipment} · Ø {input.HoleDiameter:0.#} mm{drilled}"), ref objects);
+        Add(round, new NodeInfo("drilling", "Drilling", $"{Words(input.DrillingEquipment.ToString())} · Ø {input.HoleDiameter:0.#} mm{drilled}"), ref objects);
 
         string product = string.IsNullOrWhiteSpace(input.ExplosiveSnapshot.ProductName) ? "not set" : input.ExplosiveSnapshot.ProductName;
         Add(round, new NodeInfo("explosive", "Explosive", product), ref objects);
@@ -150,9 +177,9 @@ internal sealed class ModelTreePanel : UserControl
         if (design is not null)
         {
             int steps = design.Pattern.Holes.Where(h => !h.IsEmpty).Select(h => h.DelayNumber).Distinct().Count();
-            delays = $"{input.DetonatorSystem} · {steps} delays";
+            delays = $"{Words(input.DetonatorSystem.ToString())} · {steps} delays";
         }
-        else delays = input.DetonatorSystem.ToString();
+        else delays = Words(input.DetonatorSystem.ToString());
         Add(round, new NodeInfo("timing", "Delays", delays), ref objects);
         Add(round, new NodeInfo("sheets", "Sheets", design is null ? "none" : "Round sheet"), ref objects);
 
@@ -165,6 +192,15 @@ internal sealed class ModelTreePanel : UserControl
         _header.Text = $"MODEL TREE   {objects} objects";
         _tree.Invalidate();
     }
+
+    /// <summary>"NonElectric" -> "Non electric", "BoomJumbo" -> "Boom jumbo".</summary>
+    internal static string Words(string name)
+    {
+        string spaced = System.Text.RegularExpressions.Regex.Replace(name, "(?<=[a-z])(?=[A-Z])", " ");
+        return spaced.Length > 1 ? spaced[0] + spaced[1..].ToLowerInvariant() : spaced;
+    }
+
+    private static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", 6 => "VI", _ => n.ToString() };
 
     private TreeNode Add(TreeNode? parent, NodeInfo info, ref int count)
     {

@@ -493,6 +493,20 @@ public sealed partial class MainForm : Form
     /// <summary>UI-60: double-click on an input node opens its dialog; a zone node filters the Drillhole Schedule.</summary>
     private void WireModelTree()
     {
+        CheckBox Layer(string text, CanvasDisplayOptions option)
+        {
+            CheckBox box = new() { Text = text, Checked = _canvas.HasDisplayOption(option) };
+            box.CheckedChanged += (_, _) => { if (_canvas.HasDisplayOption(option) != box.Checked) _canvas.SetDisplayOption(option, box.Checked); };
+            _canvas.DisplayOptionsChanged += (_, _) => box.Checked = _canvas.HasDisplayOption(option);
+            // The canvas gets its start-up options after this runs; read them again when the tree is shown.
+            _modelTreePanel.VisibleChanged += (_, _) => box.Checked = _canvas.HasDisplayOption(option);
+            Shown += (_, _) => box.Checked = _canvas.HasDisplayOption(option);
+            return box;
+        }
+        _modelTreePanel.SetLayerControls([
+            Layer("Hole IDs", CanvasDisplayOptions.HoleLabels), Layer("Delays", CanvasDisplayOptions.DetonatorLabels),
+            Layer("Zone lines", CanvasDisplayOptions.ZoneLines), Layer("Lookout", CanvasDisplayOptions.LookoutLines),
+            Layer("Damage zones", CanvasDisplayOptions.DamageContour), Layer("Grid", CanvasDisplayOptions.Grid)]);
         _modelTreePanel.NodeActivated += (_, key) =>
         {
             switch (key)
@@ -593,8 +607,8 @@ public sealed partial class MainForm : Form
             _statusText.Text = "Small window: tables hidden. Use Tables (Ctrl+F2) to show them.";
         }
         // UI-60: a narrow window keeps the width for the drawing; the toggle brings the tree back. At 1366 logical
-        // px or more there is room for tree, drawing and Design Basis side by side.
-        if (UserPreferences.ModelTreeVisible is null && ClientSize.Width < LogicalToDeviceUnits(1366))
+        // px or more there is room for tree, drawing and Design Basis side by side (1200: a 1920 px laptop at 150 % is 1280).
+        if (UserPreferences.ModelTreeVisible is null && ClientSize.Width < LogicalToDeviceUnits(1200))
             SetModelTreeVisible(false, remember: false);
         base.OnShown(e);
         ShowStartPageAtLaunch();

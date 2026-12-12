@@ -21,11 +21,8 @@ public sealed class DetonatorDelayDialog : Form
         StartPosition = FormStartPosition.CenterParent;
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildSystemTab());
-        tabs.TabPages.Add(BuildSeriesTab());
-        tabs.TabPages.Add(BuildValidationTab());
-        tabs.TabPages.Add(BuildDamageTab());
-        tabs.TabPages.Add(BuildPreviewTab());
+        TabPage system = BuildSystemTab(), series = BuildSeriesTab(), vibration = BuildValidationTab();
+        tabs.TabPages.AddRange([system, series, vibration, BuildDamageTab(), BuildPreviewTab()]);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button ok = new() { Text = "Apply", Width = 96 };
@@ -41,6 +38,19 @@ public sealed class DetonatorDelayDialog : Form
         EngineeringDialogStyle.Apply(this, "Initiation and vibration",
             "Define the detonator family, the delay series and - if you want - the delay numbers you already have on site. The engine assigns cut, production, contour and lifter intervals in sequence and checks charge per delay.", ok);
         UpdatePreview();
+
+        // Mockup: ticks and one-line summaries in the page list.
+        void Summaries()
+        {
+            DesignInput p;
+            try { p = Read(); } catch (Exception) { return; }
+            EngineeringDialogStyle.SetPageStatus(system, PageStatus.Ok, $"{p.MaxChargePerDelay:0.#} kg/delay");
+            bool stock = !string.IsNullOrWhiteSpace(p.SiteStockMsNumbers) || !string.IsNullOrWhiteSpace(p.SiteStockLpNumbers);
+            EngineeringDialogStyle.SetPageStatus(series, PageStatus.Ok, stock ? "site stock" : "full series");
+            EngineeringDialogStyle.SetPageStatus(vibration, p.PpvLimit > 0 ? PageStatus.Ok : PageStatus.Todo, p.PpvLimit > 0 ? $"limit {p.PpvLimit:0.#} mm/s" : "set a limit");
+        }
+        Summaries();
+        tabs.SelectedIndexChanged += (_, _) => Summaries();
     }
 
     private TabPage BuildSystemTab()

@@ -27,10 +27,8 @@ public sealed class DrillingEquipmentDialog : Form
         StartPosition = FormStartPosition.CenterParent;
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildEquipmentTab());
-        tabs.TabPages.Add(BuildAccuracyTab());
-        tabs.TabPages.Add(BuildCutGeometryTab());
-        tabs.TabPages.Add(BuildDerivedTab());
+        TabPage equipment = BuildEquipmentTab(), accuracy = BuildAccuracyTab(), cut = BuildCutGeometryTab(), derived = BuildDerivedTab();
+        tabs.TabPages.AddRange([equipment, accuracy, cut, derived]);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button ok = new() { Text = "Apply", Width = 96 };
@@ -45,6 +43,25 @@ public sealed class DrillingEquipmentDialog : Form
         CancelButton = cancel;
         EngineeringDialogStyle.Apply(this, "Drilling and cut details",
             "Define the rig, hole geometry, drilling tolerance and selected cut. Derived checks show whether the requested advance is practical.", ok);
+
+        // Mockup: each page in the left list carries a tick and a one-line summary of its values.
+        void Summaries()
+        {
+            DesignInput p;
+            try { p = Read(); } catch (Exception) { return; }   // a half-typed number: keep the last summaries
+            EngineeringDialogStyle.SetPageStatus(equipment, PageStatus.Ok, $"Ø {p.HoleDiameter:0.#} mm");
+            EngineeringDialogStyle.SetPageStatus(accuracy, PageStatus.Ok, $"{p.LookoutAngle:0.#}° lookout");
+            EngineeringDialogStyle.SetPageStatus(cut, PageStatus.Ok, p.CutMethod == CutMethod.Wedge ? "V-cut" : "parallel");
+            try
+            {
+                var limit = DrillingLengthLimiter.Evaluate(p, GeometryCalculator.Compute(p), p.CutMethod);
+                int n = limit.Warnings.Count;
+                EngineeringDialogStyle.SetPageStatus(derived, n == 0 ? PageStatus.Ok : PageStatus.Warning, n == 0 ? "advance OK" : $"{n} warning{(n == 1 ? "" : "s")}");
+            }
+            catch (Exception) { EngineeringDialogStyle.SetPageStatus(derived, PageStatus.None, null); }
+        }
+        Summaries();
+        tabs.SelectedIndexChanged += (_, _) => Summaries();
     }
 
     private TabPage BuildEquipmentTab()
