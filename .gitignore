@@ -58,3 +58,7 @@ reference_library/datasheets/**/*.pdf
 
 # Simulation tools fetched by scripts/fetch_sim_tools.* (never commit binaries; bundled at publish time)
 third_party/sim-tools/
+
+# Packaging output
+out/
+packaging/*.exe

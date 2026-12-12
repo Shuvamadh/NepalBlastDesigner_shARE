@@ -1,0 +1,6 @@
+# SHA-256 pins for the simulation tools bundled by scripts/fetch_sim_tools.{ps1,sh}.
+# Format: <key> <sha256>. Keys with an empty/absent hash are filled in on the first successful download
+# (trust on first use) - commit this file afterwards. Later runs fail on any mismatch.
+opencourant_win64_zip 6d0ea8b43b68aa12f0a2787b339384a554978cbb65a5d3dbaf1e40598f02e7e6
+gmsh_win64_zip a8208b56aedee3434907a893e303422acacd9003140766e09f2abbc664ba7157
+gmsh_source_tgz be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e

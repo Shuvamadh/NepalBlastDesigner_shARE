@@ -54,7 +54,7 @@
   </ItemGroup>
 
   <!-- Bundled simulation tools (OpenCourant AGPL-3.0, Gmsh GPL-2.0-or-later). Unmodified third-party programs that
-       RoundCAD only starts as separate processes; never linked. Fetched by scripts/fetch_sim_tools.ps1 into
+       TUNDRA only starts as separate processes; never linked. Fetched by scripts/fetch_sim_tools.ps1 into
        third_party/sim-tools (gitignored, not committed). Copied into the win-x64 publish output as
        tools/opencourant, tools/gmsh, tools/sources, plus the notices and licence texts. Missing folders only warn. -->
   <PropertyGroup>
@@ -69,13 +69,15 @@
       <SimLicenceFiles Include="$(RepoRootDir)licenses/*" />
     </ItemGroup>
     <PropertyGroup>
-      <SimToolsFound Condition="Exists('$(SimToolsRoot)opencourant/exec') And Exists('$(SimToolsRoot)gmsh') And Exists('$(SimToolsRoot)sources')">true</SimToolsFound>
+      <SimGmshFound Condition="Exists('$(SimToolsRoot)gmsh/gmsh.exe')">true</SimGmshFound>
+      <SimOpenCourantFound Condition="Exists('$(SimToolsRoot)opencourant/exec')">true</SimOpenCourantFound>
     </PropertyGroup>
-    <Warning Condition="'$(SimToolsFound)' != 'true'"
-             Text="Simulation tools (OpenCourant, Gmsh and their sources) not found in third_party/sim-tools - the published build will NOT contain the blast simulation tools. Run scripts/fetch_sim_tools.ps1 (Windows) or scripts/fetch_sim_tools.sh first." />
-    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimOpenCourantFiles)" DestinationFiles="@(SimOpenCourantFiles->'$(PublishDir)tools/opencourant/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimGmshFiles)" DestinationFiles="@(SimGmshFiles->'$(PublishDir)tools/gmsh/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(SimToolsFound)' == 'true'" SourceFiles="@(SimSourceFiles)" DestinationFiles="@(SimSourceFiles->'$(PublishDir)tools/sources/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- Gmsh and OpenCourant bundle independently: the public beta ships Gmsh only (fetch_sim_tools.ps1 -GmshOnly). -->
+    <Warning Condition="'$(SimGmshFound)' != 'true'"
+             Text="Gmsh not found in third_party/sim-tools - the published build will NOT contain the mesher. Run scripts/fetch_sim_tools.ps1 [-GmshOnly] first." />
+    <Copy Condition="'$(SimOpenCourantFound)' == 'true'" SourceFiles="@(SimOpenCourantFiles)" DestinationFiles="@(SimOpenCourantFiles->'$(PublishDir)tools/opencourant/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy Condition="'$(SimGmshFound)' == 'true'" SourceFiles="@(SimGmshFiles)" DestinationFiles="@(SimGmshFiles->'$(PublishDir)tools/gmsh/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SimSourceFiles)" DestinationFiles="@(SimSourceFiles->'$(PublishDir)tools/sources/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <!-- Notices and licence texts ship with every win publish, even when the tools are missing. -->
     <Copy SourceFiles="$(RepoRootDir)THIRD_PARTY_NOTICES.md" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(RepoRootDir)THIRD_PARTY_NOTICES.md')" />
     <Copy SourceFiles="@(SimLicenceFiles)" DestinationFolder="$(PublishDir)licenses" SkipUnchangedFiles="true" />

@@ -231,6 +231,8 @@ tests.Add(("SIM: in-situ stress cards and boundary forces in the deck; fixed bou
 tests.Add(("SIM: crack-band fracture energy traced and written", SimulationOptionsTests.CrackBandFractureEnergyTraced));
 tests.Add(("SIM: tensile DIF scales the failure strain", SimulationOptionsTests.TensileDifScalesFailureStress));
 tests.Add(("SIM: pulse times, gamma and window reach the deck", SimulationOptionsTests.PulseGammaAndWindowReachTheDeck));
+tests.Add(("INF-42: OpenCourant one-click install - checksum-checked package is unpacked", OpenCourantInstallerTests.InstallsCheckedPackage));
+tests.Add(("INF-42: OpenCourant one-click install - wrong checksum or layout installs nothing", OpenCourantInstallerTests.RefusesWrongChecksumAndBadLayout));
 tests.Add(("DXF sheet layout: blocks inside the frame, no overlaps, 3-12 m faces, both cut methods", DxfSheetLayoutTests.Run));
 tests.Add(("DXF export: balanced SECTION/ENDSEC, integer group codes, EOF terminator, culture-invariant coordinates", DxfExportIsWellFormedAndCultureInvariant));
 tests.Add(("CSV hole schedule: header column count matches every row", CsvHoleScheduleColumnCountsMatchHeader));

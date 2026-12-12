@@ -17,10 +17,12 @@ namespace NepalBlastDesigner.UI;
 internal sealed class SimulationViewControl : UserControl
 {
     internal const string FiringFooterNote = "Firing order from design delays. PPV from the site scaled-distance law; indicative unless site constants are calibrated.";
-    internal const string MissingToolsMessage =
-        "Blast simulation needs two free programs: OpenCourant (https://opencourant.org/) and Gmsh (https://gmsh.info/). " +
-        "They are separate open-source programs (AGPL / GPL) installed by you, not part of TUNDRA. " +
-        "Install them, then pick their locations in Details > Tools.";
+    internal static bool GmshBundled => File.Exists(Path.Combine(AppContext.BaseDirectory, "tools", "gmsh", "gmsh.exe"));
+
+    internal static string MissingToolsMessage =>
+        "Blast simulation needs two free programs: Gmsh (mesher, GPL)" + (GmshBundled ? ", which comes with TUNDRA," : " (https://gmsh.info/)") +
+        " and OpenCourant (solver, AGPL, https://opencourant.org/). OpenCourant is not bundled: open Details > Tools and press " +
+        "Install OpenCourant to download it from its official release, or pick a copy you already have.";
 
     private const double RingDurationMs = 25;   // display-only firing flash length
     private const double TailMs = 100;          // display-only tail after the last hole
@@ -745,11 +747,12 @@ internal sealed class SimulationViewControl : UserControl
         Panel p = new() { Dock = DockStyle.Fill };
         Label info = new()
         {
-            Dock = DockStyle.Top, Height = 84, ForeColor = Muted,
-            Text = "The simulation uses two separate open-source programs that you install yourself. They are not part of TUNDRA and are not bundled with it:\r\n" +
-                   "  OpenCourant (solver, AGPL) - https://opencourant.org/\r\n" +
-                   "  Gmsh (mesher, GPL) - https://gmsh.info/\r\n" +
-                   "TUNDRA starts them as separate processes and exchanges files with them."
+            Dock = DockStyle.Top, Height = LogicalToDeviceUnits(96), ForeColor = Muted,
+            Text = "The simulation uses two separate open-source programs. TUNDRA starts them as separate processes and exchanges files with them:\r\n" +
+                   (GmshBundled ? "  Gmsh (mesher, GPL) - comes with TUNDRA, unmodified, in the tools\\gmsh folder - https://gmsh.info/\r\n"
+                                : "  Gmsh (mesher, GPL) - install it yourself - https://gmsh.info/\r\n") +
+                   "  OpenCourant (solver, AGPL) - not bundled; Install OpenCourant downloads its official Windows release - https://opencourant.org/\r\n" +
+                   "Their licences apply to them, not to TUNDRA."
         };
         LinkLabel l1 = new() { Text = "Open opencourant.org", AutoSize = true, Margin = new Padding(0, 6, 12, 0) };
         LinkLabel l2 = new() { Text = "Open gmsh.info", AutoSize = true, Margin = new Padding(0, 6, 12, 0) };
@@ -762,10 +765,15 @@ internal sealed class SimulationViewControl : UserControl
             try { found = SimulationPipeline.DetectTools(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             if (found is not null) { _ocFolder.Text = found.OpenCourantRoot; _gmshExe.Text = found.GmshExecutable; SaveTools(); }
         };
-        FlowLayoutPanel links = new() { Dock = DockStyle.Top, Height = 34, FlowDirection = FlowDirection.LeftToRight };
+        Button install = new() { Text = $"Install OpenCourant ({OpenCourantInstaller.ApproximateBytes / 1_000_000} MB)...", AutoSize = true, Height = 26 };
+        Label progress = new() { AutoSize = true, ForeColor = Muted, Margin = new Padding(8, 8, 0, 0) };
+        install.Click += async (_, _) => await InstallOpenCourantAsync(install, progress);
+        FlowLayoutPanel links = new() { Dock = DockStyle.Top, Height = 34, FlowDirection = FlowDirection.LeftToRight, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        links.Controls.Add(install);
+        links.Controls.Add(detect);
         links.Controls.Add(l1);
         links.Controls.Add(l2);
-        links.Controls.Add(detect);
+        links.Controls.Add(progress);
         TableLayoutPanel t = EngineeringDialogStyle.CreateInputTable();
         EngineeringDialogStyle.AddInputRow(t, "OpenCourant folder", PathRow(_ocFolder, () => BrowseFolder(_ocFolder)));
         EngineeringDialogStyle.AddInputRow(t, "Gmsh executable", PathRow(_gmshExe, () => BrowseFile(_gmshExe)));
@@ -773,6 +781,38 @@ internal sealed class SimulationViewControl : UserControl
         p.Controls.Add(t);
         p.Controls.Add(info);
         return p;
+    }
+
+    /// <summary>INF-42: downloads the pinned official OpenCourant build to %LOCALAPPDATA%\OpenCourant after the user agrees.</summary>
+    private async Task InstallOpenCourantAsync(Button install, Label progress)
+    {
+        string question =
+            $"Download OpenCourant ({OpenCourantInstaller.ApproximateBytes / 1_000_000} MB) from its official GitHub release and install it in\r\n" +
+            $"{OpenCourantInstaller.InstallRoot}?\r\n\r\n" +
+            $"Source: {OpenCourantInstaller.ReleasePage}\r\n\r\n" +
+            (Directory.Exists(OpenCourantInstaller.InstallRoot) ? "This replaces the copy already there.\r\n\r\n" : "") +
+            "OpenCourant is free software under the GNU AGPL v3. Its Windows package also contains Siemens' closed hm_reader library " +
+            "under its own licence (licenses\\hm_reader_license.txt in the package); read it before you use the solver.";
+        if (MessageBox.Show(this, question, "Install OpenCourant", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        install.Enabled = false;
+        try
+        {
+            Progress<(long Done, long Total)> report = new(p => { if (!progress.IsDisposed) progress.Text = $"{p.Done / 1_000_000} of {p.Total / 1_000_000} MB"; });
+            string root = await OpenCourantInstaller.InstallAsync(report, CancellationToken.None);
+            UserPreferences.OpenCourantFolder = root;
+            if (progress.IsDisposed) return;
+            _ocFolder.Text = root;
+            if (string.IsNullOrWhiteSpace(_gmshExe.Text) && SimulationPipeline.DetectGmsh() is { } gmsh) _gmshExe.Text = gmsh;
+            SaveTools();
+            progress.Text = "Installed.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or TaskCanceledException or FileNotFoundException)
+        {
+            if (progress.IsDisposed) return;
+            progress.Text = "Not installed.";
+            MessageBox.Show(this, "OpenCourant could not be installed: " + ex.Message, "Install OpenCourant", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { if (!install.IsDisposed) install.Enabled = true; }
     }
 
     private static Control PathRow(TextBox box, Action browse)

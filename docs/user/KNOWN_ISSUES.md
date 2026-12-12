@@ -42,4 +42,4 @@ If you find a problem that is not listed, use **Report a problem** (Output tab, 
 
 - Only two blast design methods are in use: the NTNU parallel cut, and the Swedish (Holmberg, Olofsson, Langefors) wedge or V-cut.
 - The program is English only and metric only.
-- It does not send reports or data anywhere. A problem report is a zip file that you send yourself.
+- It does not send reports or data anywhere. A problem report is a zip file that you send yourself. The only download is the one you start with Install OpenCourant (Blast simulation > Details > Tools).
