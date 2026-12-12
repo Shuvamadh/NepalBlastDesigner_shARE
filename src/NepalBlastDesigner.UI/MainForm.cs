@@ -407,7 +407,8 @@ public sealed partial class MainForm : Form
             int current = main.Width - main.SplitterDistance - main.SplitterWidth;
             if (!basisWidthApplied || current < basisMin)
             {
-                main.SplitterDistance = main.Width - (basisWidthApplied ? basisMin : basisWidth) - main.SplitterWidth;
+                try { main.SplitterDistance = main.Width - (basisWidthApplied ? basisMin : basisWidth) - main.SplitterWidth; }
+                catch (InvalidOperationException) { return; }
                 basisWidthApplied = true;
             }
         }
@@ -1368,8 +1369,16 @@ public sealed partial class MainForm : Form
         bool dragging = false;
         void ApplySplitterRatio()
         {
-            if (split.Height <= 0 || split.Panel2Collapsed) return;
+            if (split.Height <= split.SplitterWidth || split.Panel2Collapsed) return;
             applyingProgrammatically = true;
+            try { ApplySplitterRatioCore(); }
+            // A very short window (minimised, or shrunk below the two minimum heights) made SplitContainer reject
+            // the distance and the unhandled exception closed the program. Keep the last valid layout instead.
+            catch (InvalidOperationException) { }
+            finally { applyingProgrammatically = false; }
+        }
+        void ApplySplitterRatioCore()
+        {
             // Setting Panel1MinSize/Panel2MinSize before the control has real bounds throws
             // ("SplitterDistance must be between Panel1MinSize and Width - Panel2MinSize")
             // because SplitContainer validates SplitterDistance against them immediately - only
@@ -1381,7 +1390,6 @@ public sealed partial class MainForm : Form
             int min = split.Panel1MinSize;
             int max = Math.Max(min, split.Height - split.Panel2MinSize - split.SplitterWidth);
             split.SplitterDistance = Math.Clamp(desired, min, max);
-            applyingProgrammatically = false;
         }
         // Re-apply the remembered ratio on every resize (window maximize, monitor change, etc.)
         // until the user actually drags the splitter themselves - a one-shot initial distance
@@ -2448,10 +2456,10 @@ public sealed partial class MainForm : Form
 
     private void UpdateCanvasCoordinateStatus(CanvasCoordinateEventArgs e)
     {
-        // UI-60: the cursor has its own status-bar segment; the message label keeps messages (measure length only while measuring).
+        // Pointer movement updates only the cursor segment, so action messages stay visible.
         string sectionHint = _canvas.SectionViewEnabled ? "   | drag H-H / V-V to move the section planes" : "";
-        _cursorStatus.Text = $"X {e.LocalX:0.000}   Y {e.LocalY:0.000} m{sectionHint}";
-        if (e.MeasuredLength is not null) _statusText.Text = $"Measure {e.MeasuredLength.Value:F3} m";
+        string measure = e.MeasuredLength is double length ? $"   | Measure {length:F3} m" : "";
+        _cursorStatus.Text = $"X {e.LocalX:0.000}   Y {e.LocalY:0.000} m{measure}{sectionHint}";
     }
 
     private void LoadSelectedExplosive()
@@ -3176,6 +3184,7 @@ public sealed partial class MainForm : Form
             _stateStatus.Text = "Draft";
         }
         else _stateStatus.Text = _designStale ? "Stale" : $"Computed {_design.ComputedAt:HH:mm}";
+        _ribbon.SetDesignSummary(_methodStatus.Text, _design is null ? "Not computed" : _designStale ? "Stale - recompute" : _stateStatus.Text);
     }
 
     /// <summary>UI-60: status and live text of each workflow step, from the inputs, the design and its warnings.</summary>

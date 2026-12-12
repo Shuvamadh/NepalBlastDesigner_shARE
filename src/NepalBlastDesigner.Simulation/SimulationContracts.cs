@@ -4,7 +4,7 @@ namespace NepalBlastDesigner.Simulation;
 
 // Contracts between the OpenCourant pipeline (geometry -> mesh -> setup -> solve -> results)
 // and the UI. The external solver (OpenCourant, AGPL-3.0) and mesher (Gmsh, GPL) are run as
-// separate processes and are never linked or bundled into RoundCAD.
+// separate processes and are never linked or bundled into TUNDRA.
 
 /// <summary>Where the external tools live on this machine. Paths are user-configured.</summary>
 public sealed record SimulationToolPaths(

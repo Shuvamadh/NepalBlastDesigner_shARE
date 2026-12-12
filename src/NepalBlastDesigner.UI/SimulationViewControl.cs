@@ -19,7 +19,7 @@ internal sealed class SimulationViewControl : UserControl
     internal const string FiringFooterNote = "Firing order from design delays. PPV from the site scaled-distance law; indicative unless site constants are calibrated.";
     internal const string MissingToolsMessage =
         "Blast simulation needs two free programs: OpenCourant (https://opencourant.org/) and Gmsh (https://gmsh.info/). " +
-        "They are separate open-source programs (AGPL / GPL) installed by you, not part of RoundCAD. " +
+        "They are separate open-source programs (AGPL / GPL) installed by you, not part of TUNDRA. " +
         "Install them, then pick their locations in Details > Tools.";
 
     private const double RingDurationMs = 25;   // display-only firing flash length
@@ -746,10 +746,10 @@ internal sealed class SimulationViewControl : UserControl
         Label info = new()
         {
             Dock = DockStyle.Top, Height = 84, ForeColor = Muted,
-            Text = "The simulation uses two separate open-source programs that you install yourself. They are not part of RoundCAD and are not bundled with it:\r\n" +
+            Text = "The simulation uses two separate open-source programs that you install yourself. They are not part of TUNDRA and are not bundled with it:\r\n" +
                    "  OpenCourant (solver, AGPL) - https://opencourant.org/\r\n" +
                    "  Gmsh (mesher, GPL) - https://gmsh.info/\r\n" +
-                   "RoundCAD starts them as separate processes and exchanges files with them."
+                   "TUNDRA starts them as separate processes and exchanges files with them."
         };
         LinkLabel l1 = new() { Text = "Open opencourant.org", AutoSize = true, Margin = new Padding(0, 6, 12, 0) };
         LinkLabel l2 = new() { Text = "Open gmsh.info", AutoSize = true, Margin = new Padding(0, 6, 12, 0) };

@@ -140,7 +140,16 @@ internal static class Exp4DrawingSheetTests
         Check.That(texts.Contains(design.SpecificCharge.ToString("0.00", CultureInfo.InvariantCulture) + " kg/m³"), "Stored specific charge not shown.");
         Check.That(sheet.Items.Any(i => i.Tag == "titleblock"), "Title block frame missing.");
         Check.That(texts.Any(t => t.StartsWith("Decision-support only.", StringComparison.Ordinal)), "The disclaimer note (engineer review) is missing from the sheet.");
-        Check.That(texts.Any(t => t.StartsWith("Hole numbers are shown above", StringComparison.Ordinal)), "The last note was dropped: every note must fit.");
+        Check.That(texts.Any(t => t.StartsWith("Status:", StringComparison.Ordinal)), "The status note is missing from the sheet.");
+        // The notes must stay above the signature row (they used to run into it on a full sheet).
+        SheetRegion notes = sheet.Regions.First(r => r.Name == "Notes");
+        foreach (SheetText t in sheet.Texts.Where(t => t.X > notes.X && t.X < notes.X + notes.W && t.Y > notes.Y))
+        {
+            bool inSignatureRow = sheet.Regions.First(r => r.Name == "Signatures") is { } sig && t.Y > sig.Y && t.Y < sig.Y + sig.H;
+            if (t.Y <= notes.Y + notes.H || !inSignatureRow) continue;
+            Check.That(t.Text is "PREPARED BY" or "CHECKED BY" or "APPROVED BY" or "SIGNATURE / DATE" or "A. Preparer" or "B. Checker" or "C. Approver",
+                $"Note text '{t.Text}' runs into the signature row.");
+        }
         TextInsideSheet(sheet);
     }
 

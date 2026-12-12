@@ -31,8 +31,8 @@ public sealed class DetonatorDelayDialog : Form
         Button ok = new() { Text = "Apply", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 88, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => AcceptInput();
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
 
         Controls.Add(tabs);
         Controls.Add(buttons);

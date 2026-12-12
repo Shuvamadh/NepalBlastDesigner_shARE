@@ -1,4 +1,3 @@
-using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Data;
 
 namespace NepalBlastDesigner.UI;
@@ -17,7 +16,7 @@ internal sealed class RecoveryDialog : Form
     public RecoveryDialog(IReadOnlyList<RecoverableRound> rounds)
     {
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Recover Unsaved Work";
+        Text = "Recover unsaved work";
         Font = new Font("Segoe UI", 9f);
         ClientSize = new Size(760, 320);
         MinimumSize = new Size(560, 260);
@@ -33,15 +32,15 @@ internal sealed class RecoveryDialog : Form
         Controls.Add(layout);
         layout.Controls.Add(new Label
         {
-            Text = $"{Branding.ProductName} closed without saving this work. Open it to continue, or leave it for later.",
+            Text = "Select a recovery copy.",
             AutoSize = true, Margin = new Padding(0, 0, 0, 8)
         }, 0, 0);
 
         _list.Columns.Add("Project", 220);
         _list.Columns.Add("Autosaved", 140);
-        _list.Columns.Add("Project file", 360);
+        _list.Columns.Add("Original file", 360);
         foreach (RecoverableRound r in rounds)
-            _list.Items.Add(new ListViewItem([r.ProjectName, r.SavedAt.ToString("yyyy-MM-dd HH:mm"), r.OriginalPath ?? "never saved"]) { Tag = r });
+            _list.Items.Add(new ListViewItem([r.ProjectName, r.SavedAt.ToString("yyyy-MM-dd HH:mm"), r.OriginalPath ?? "Never saved"]) { Tag = r });
         _list.Items[0].Selected = true;
         _list.DoubleClick += (_, _) => Accept();
         layout.Controls.Add(_list, 0, 1);
@@ -53,18 +52,18 @@ internal sealed class RecoveryDialog : Form
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
         Button later = DialogButton("Not now");
         later.DialogResult = DialogResult.Cancel;
-        Button open = DialogButton("Open");
+        Button open = DialogButton("Recover");
         open.Click += (_, _) => Accept();
-        Button delete = DialogButton("Delete");
+        Button delete = DialogButton("Delete copy");
         delete.Click += (_, _) => DeleteSelected();
         buttons.Controls.AddRange([later, open, delete]);
         layout.Controls.Add(buttons, 0, 2);
         AcceptButton = open;
         CancelButton = later;
         _list.SelectedIndexChanged += (_, _) => open.Enabled = delete.Enabled = _list.SelectedItems.Count == 1;
-        // UI-58: set last so the scaling pass runs once the window has its DPI
-        AutoScaleDimensions = new SizeF(96F, 96F);
         DialogScreenFit.Attach(this);
+        // UI-58: set last so the scaling pass runs once the window has its DPI.
+        AutoScaleDimensions = new SizeF(96F, 96F);
     }
 
     // UI-58
@@ -85,7 +84,7 @@ internal sealed class RecoveryDialog : Form
         int project = Math.Min(Measure(0, "Project"), (int)(total * 0.40));
         _list.Columns[0].Width = project;
         _list.Columns[1].Width = date;
-        _list.Columns[2].Width = Math.Max(total - project - date, TextRenderer.MeasureText("Project file", _list.Font).Width + pad);
+        _list.Columns[2].Width = Math.Max(total - project - date, TextRenderer.MeasureText("Original file", _list.Font).Width + pad);
     }
 
     private static Button DialogButton(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(90, 28) };

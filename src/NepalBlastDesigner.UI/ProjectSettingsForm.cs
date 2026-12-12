@@ -22,12 +22,13 @@ public sealed class ProjectSettingsForm : Form
         _input = DesignInputClone.From(input ?? new DesignInput());
         Settings = Clone(settings);
         Input = DesignInputClone.From(_input);
-        Text = "Project Settings";
+        Text = "Project settings";
         Width = 860;
         Height = 700;
         MinimumSize = new Size(780, 620);
         StartPosition = FormStartPosition.CenterParent;
         Build();
+        AutoScaleDimensions = new SizeF(96F, 96F);
     }
 
     private void Build()
@@ -66,11 +67,11 @@ public sealed class ProjectSettingsForm : Form
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
         Button ok = new() { Text = "OK", Width = 82, DialogResult = DialogResult.OK };
         Button cancel = new() { Text = "Cancel", Width = 82, DialogResult = DialogResult.Cancel };
-        Button defaults = new() { Text = "Default...", Width = 92 };
+        Button defaults = new() { Text = "Restore defaults", AutoSize = true };
         ok.Click += (_, _) => ApplyAndClose();
         defaults.Click += (_, _) => LoadDefaults();
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
         buttons.Controls.Add(defaults);
         root.SetColumnSpan(buttons, 2);
         root.Controls.Add(buttons, 0, 1);
@@ -79,7 +80,7 @@ public sealed class ProjectSettingsForm : Form
         AcceptButton = ok;
         CancelButton = cancel;
         EngineeringDialogStyle.Apply(this, "Project settings",
-            "Set project identity, coordinate basis, design method, safety criteria and report defaults. Round-specific engineering inputs remain in their dedicated dialogs.", ok);
+            "Settings for the current project.", ok);
     }
 
     private void BuildCategory(string category)
@@ -104,8 +105,8 @@ public sealed class ProjectSettingsForm : Form
         switch (category)
         {
             case "Project / Round":
-                Add(table, "Project", TextBox("ProjectName", _input.ProjectName));
-                Add(table, "Tunnel / shaft", TextBox("TunnelName", _input.TunnelName));
+                Add(table, "Project name", TextBox("ProjectName", _input.ProjectName));
+                Add(table, "Tunnel or shaft name", TextBox("TunnelName", _input.TunnelName));
                 Add(table, "Chainage", TextBox("Chainage", _input.Chainage));
                 Add(table, "Drawing number", TextBox("DrawingNo", _input.DrawingNo));
                 Add(table, "Revision", TextBox("Revision", _input.Revision));
@@ -418,9 +419,9 @@ public sealed class ProjectSettingsForm : Form
 
     private static string CategoryDescription(string category) => category switch
     {
-        "Project / Round" => "Drawing identity and approval metadata stored with this design round.",
-        "Organization" => "Organization, client and contractor details. Saved with the project; not printed on drawings or reports yet.",
-        "Units" => "The program works in metric (SI) units only; these are shown for reference and cannot be changed.",
+        "Project / Round" => "These details identify the round on drawings.",
+        "Organization" => "Saved with the project. Omitted from drawings and reports.",
+        "Units" => "Fixed metric units (SI).",
         "Coordinates" => "Project-grid origin and tunnel alignment, applied to the current design when you press OK. The blast face canvas remains shape-local.",
         "Geometry Defaults" => "Not used yet: new designs do not take these values. Edit the actual section in Define Tunnel Section.",
         "Design Methods" => "Choose one of the two production methods and review its supported cut.",
@@ -428,7 +429,7 @@ public sealed class ProjectSettingsForm : Form
         "Safety / Vibration" => "Site-law and PPV criteria for the vibration check. Applied to the current design when you press OK.",
         "Drawing / Reports" => "Not used yet: the drawing sheet is A3 landscape at an automatically chosen standard scale.",
         "Learning / Data" => "Local-only field learning and anonymized export preferences.",
-        _ => "Project configuration."
+        _ => "Project settings."
     };
 
     private TextBox TextBox(string key, object value, bool multiline = false, bool readOnly = false)

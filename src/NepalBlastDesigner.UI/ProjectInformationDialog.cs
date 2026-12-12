@@ -79,8 +79,8 @@ public sealed class ProjectInformationDialog : Form
         Button ok = new() { Text = "Apply", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 82, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => AcceptInput();
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
         root.Controls.Add(buttons, 0, 1);
         AcceptButton = ok;
         CancelButton = cancel;

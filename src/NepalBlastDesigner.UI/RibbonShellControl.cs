@@ -301,7 +301,7 @@ internal sealed class RibbonShellControl : UserControl
 
             if (command == RibbonCommands.Compute)
             {
-                button.Text = _isStale && _hasDesign ? "Recompute" : "Compute";
+                button.Text = (_isStale && _hasDesign ? "Recompute" : "Compute") + (ReferenceEquals(button, ComputeButton) ? "  F5" : "");
                 button.BackColor = _canCompute ? UiPalette.Accent : Color.FromArgb(225, 229, 234);
                 button.ForeColor = _canCompute ? Color.White : UiPalette.MutedText;
                 RefreshButtonIcon(button);
@@ -345,25 +345,6 @@ internal sealed class RibbonShellControl : UserControl
             Font = TitleFont,
             Margin = new Padding(10, 0, 0, 0)
         });
-        // UI-31: Compute is the main action of the program, so it is reachable from every tab.
-        Button compute = new()
-        {
-            Text = "Compute",
-            Tag = RibbonCommands.Compute,
-            Width = TextRenderer.MeasureText("Recompute", TitleFont).Width + 24,
-            Height = QuickRowHeight - 4,
-            Margin = new Padding(6, 0, 0, 0),
-            FlatStyle = FlatStyle.Flat,
-            Font = TitleFont,
-            BackColor = UiPalette.Accent,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = false
-        };
-        compute.FlatAppearance.BorderSize = 0;
-        compute.Click += (_, _) => CommandInvoked?.Invoke(this, RibbonCommands.Compute);
-        _toolTips.SetToolTip(compute, "Compute the blast design (F5)");
-        _quickAccess.Controls.Add(compute);
         layout.Controls.Add(_quickAccess, 0, 0);
 
         _tabStrip.Dock = DockStyle.Fill;
@@ -377,9 +358,79 @@ internal sealed class RibbonShellControl : UserControl
         _groupStrip.AutoScroll = true;
         _groupStrip.Padding = new Padding(6, 4, 6, 0);
         _groupStrip.BackColor = UiPalette.Panel;
-        layout.Controls.Add(_groupStrip, 0, 2);
+        // Mockup: the round's method, class and compute state sit beside one Compute (F5) button at the right end of
+        // the ribbon, the same on every tab (UI-31 kept Compute reachable from every tab in the quick-access row).
+        Panel commandRow = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = UiPalette.Panel };
+        commandRow.Controls.Add(_groupStrip);
+        commandRow.Controls.Add(BuildComputePanel());
+        layout.Controls.Add(commandRow, 0, 2);
 
         RenderTabs();
+    }
+
+    private readonly Label _summary = new()
+    {
+        AutoSize = false,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleRight,
+        Font = new Font("Segoe UI", 8.25f),
+        ForeColor = UiPalette.Text,
+        Padding = new Padding(0, 0, 8, 0),
+        AutoEllipsis = true
+    };
+
+    /// <summary>The Compute button at the right end of the ribbon (the same control on every tab).</summary>
+    public Button ComputeButton { get; private set; } = null!;
+
+    private Control BuildComputePanel()
+    {
+        int width = ScaleForSystemDpi(330);
+        TableLayoutPanel panel = new()
+        {
+            Dock = DockStyle.Right,
+            Width = width,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = Padding.Empty,
+            Padding = new Padding(0, 6, 8, 6),
+            BackColor = UiPalette.Panel
+        };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ScaleForSystemDpi(96)));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.Controls.Add(_summary, 0, 0);
+        Button compute = new()
+        {
+            Text = "Compute",
+            Tag = RibbonCommands.Compute,
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty,
+            FlatStyle = FlatStyle.Flat,
+            Font = LargeBoldFont,
+            BackColor = UiPalette.Accent,
+            ForeColor = Color.White,
+            TextImageRelation = TextImageRelation.ImageAboveText,
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+            AccessibleName = "Compute (F5)"
+        };
+        compute.FlatAppearance.BorderSize = 0;
+        SetButtonIcon(compute, IconId.Compute, LargeIconBase);
+        compute.Click += (_, _) => CommandInvoked?.Invoke(this, RibbonCommands.Compute);
+        _toolTips.SetToolTip(compute, "Compute the blast design (F5)");
+        panel.Controls.Add(compute, 1, 0);
+        ComputeButton = compute;
+        return panel;
+    }
+
+    /// <summary>Method, rock class and compute state shown beside the Compute button, e.g. "NTNU parallel cut · Class III" / "Computed 07:59".</summary>
+    public void SetDesignSummary(string method, string state)
+    {
+        string text = $"Method {method}\n{state}";
+        if (_summary.Text == text) return;
+        _summary.Text = text;
+        _summary.ForeColor = state.StartsWith("Computed", StringComparison.Ordinal) ? UiPalette.Text : UiPalette.MutedText;
+        _toolTips.SetToolTip(_summary, $"{method}. {state}.");
     }
 
     private void RenderTabs()
@@ -736,7 +787,6 @@ internal sealed class RibbonShellControl : UserControl
         ]),
         new("Output", DesignPhase.RoundSheet,
         [
-            new("Compute", [Large("Compute", IconId.Compute, RibbonCommands.Compute)]),
             new("Sheets", [Large("Round sheet", IconId.RoundSheet, RibbonCommands.OutputPage), Large("Model view", IconId.StandardProfile, RibbonCommands.DesignView)]),
             new("Export", [Large("PDF", IconId.ExportPdf, RibbonCommands.ExportPdf), Large("DXF", IconId.ExportDxf, RibbonCommands.ExportDxf), Large("CSV set", IconId.CsvSet, RibbonCommands.CsvSet), Large("Report set", IconId.Passport, RibbonCommands.ReportGenerator)]),
             new("Review", [Large("Method trace", IconId.MethodTrace, RibbonCommands.MethodTrace), Large("Warnings", IconId.Warnings, RibbonCommands.Warnings), Large("Field results", IconId.FieldResults, RibbonCommands.FieldResults), Large("Approval", IconId.ProjectInformation, RibbonCommands.Approval)]),

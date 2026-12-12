@@ -722,28 +722,33 @@ public static class DrawingSheetLayout
         string detNote = design.Input.DetonatorSystem == DetonatorSystem.NonElectric
             ? "Delay numbers: plain numbers are MS series, Roman numerals are LP series."
             : "Delay labels follow the selected detonator stock.";
-        string[] notes =
-        [
-            "All dimensions in metres and hole coordinates relative to the tunnel centre-line, unless stated otherwise.",
-            detNote,
-            $"Charges, stemming and delays are the stored design values; the explosive key (E1 ...) is explained under the charging table.",
-            "Face view is drawn looking in the direction of advance; relief holes are uncharged.",
-            "The scale bar applies to the face view only; the longitudinal view has its own scale (see title block) and must not be scaled from the face view.",
-            "Hole numbers are shown above delay numbers; a thin leader marks a label that is moved away from its hole."
-        ];
-        // EXP-6: the first two must always fit, so the general notes are the ones that are left out on a full sheet.
-        notes =
+        // Only what a reader of the sheet needs and the legend does not already say. The disclaimer and status
+        // line are mandatory on every output; the two general notes are added only while they fit, so the list can
+        // never run into the signature row.
+        string[] mandatory =
         [
             Branding.DisclaimerText,
             $"{OutputStamp.StatusLine(design)}. {OutputStamp.ProgramLine}. {OutputStamp.LibraryLine}.",
-            .. design.HasManualEdits ? [ManualEditNote] : Array.Empty<string>(),
-            .. notes
+            .. design.HasManualEdits ? [ManualEditNote] : Array.Empty<string>()
         ];
+        string[] optional =
+        [
+            "Dimensions in metres; coordinates relative to the tunnel centre-line.",
+            detNote
+        ];
+        const double minPitch = 3.3;
+        double room = maxBottom - (y0 + titleH + 1.5) - 1.5;
+        double wrapW0 = ColW - 10;
+        double Need(IEnumerable<string> list) => list.Sum(nt => b.Wrap(nt, wrapW0, HSmall, false).Count * minPitch + 0.8);
+        List<string> kept = [.. mandatory];
+        foreach (string extra in optional)
+            if (Need([.. kept, extra]) <= room) kept.Add(extra);
+        string[] notes = [.. kept];
         double y = y0 + titleH + 1.5;
         double wrapW = ColW - 10;
         List<List<string>> wrapped = notes.Select(nt => b.Wrap(nt, wrapW, HSmall, false)).ToList();
         int totalLines = wrapped.Sum(l => l.Count);
-        // Largest line pitch (down to 3.3 mm) at which every note fits; no note is ever dropped.
+        // Largest line pitch (down to 3.3 mm) at which every kept note fits.
         double pitch = 3.9;
         while (pitch > 3.3 && totalLines * pitch + notes.Length * 0.8 > maxBottom - y - 1.5) pitch -= 0.1;
         double spare = maxBottom - y - 1.5 - totalLines * pitch;

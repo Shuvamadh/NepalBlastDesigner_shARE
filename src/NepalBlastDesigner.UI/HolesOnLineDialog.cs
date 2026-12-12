@@ -87,7 +87,7 @@ public sealed class HolesOnLineDialog : Form
             Close();
         };
         cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
-        buttons.Controls.AddRange([cancel, ok]);
+        buttons.Controls.AddRange([ok, cancel]);
         Controls.Add(buttons);
         AcceptButton = ok;
         CancelButton = cancel;

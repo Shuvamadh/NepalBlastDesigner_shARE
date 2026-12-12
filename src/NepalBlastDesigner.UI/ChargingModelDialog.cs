@@ -50,7 +50,7 @@ public sealed class ChargingModelDialog : Form
     public BlastDesign? Design
     {
         get => _design;
-        set { _design = value; FillZoneGrid(); }
+        set { _design = value; FillZoneGrid(); if (_zonePage is not null) UpdateNavSummaries(); }
     }
 
     public ChargingModelDialog(DesignInput input, IEnumerable<ExplosiveProduct>? library = null)
@@ -64,19 +64,19 @@ public sealed class ChargingModelDialog : Form
         StartPosition = FormStartPosition.CenterParent;
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildZoneTab());
+        tabs.TabPages.Add(_zonePage = BuildZoneTab());
         tabs.TabPages.Add(BuildGeneralTab());
-        tabs.TabPages.Add(BuildGroupMultipliersTab());
-        tabs.TabPages.Add(BuildZoneProductsTab());
-        tabs.TabPages.Add(BuildPreviewTab());
+        tabs.TabPages.Add(_multiplierPage = BuildGroupMultipliersTab());
+        tabs.TabPages.Add(_productsPage = BuildZoneProductsTab());
+        tabs.TabPages.Add(_previewPage = BuildPreviewTab());
         tabs.SelectedIndexChanged += (_, _) => { if (tabs.SelectedIndex == 0) FillZoneGrid(); }; // multipliers may have been edited
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button ok = new() { Text = "Apply", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 88, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => AcceptInput();
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
 
         Controls.Add(tabs);
         Controls.Add(buttons);
@@ -85,6 +85,29 @@ public sealed class ChargingModelDialog : Form
         EngineeringDialogStyle.Apply(this, "Charging adjustments",
             "The main explosive applies to every zone unless a zone product is chosen on the Products by Zone tab. The engineer-reviewed multipliers adjust the charge quantity assigned to each hole group.", ok);
         UpdatePreview();
+        UpdateNavSummaries();
+        tabs.SelectedIndexChanged += (_, _) => UpdateNavSummaries();
+    }
+
+    private readonly TabPage _zonePage, _multiplierPage, _productsPage, _previewPage;
+
+    /// <summary>Mockup: each page in the left list shows a tick and a one-line summary of what it holds.</summary>
+    private void UpdateNavSummaries()
+    {
+        if (_design is null)
+            EngineeringDialogStyle.SetPageStatus(_zonePage, PageStatus.Todo, "compute first");
+        else
+        {
+            int zones = _design.Pattern.Holes.Where(h => h.ChargeKg > 0).Select(h => h.Group).Distinct().Count();
+            EngineeringDialogStyle.SetPageStatus(_zonePage, PageStatus.Ok, $"{zones} zones");
+        }
+        int adjusted = new[] { "CutChargeMultiplier", "StopingChargeMultiplier", "ContourChargeMultiplier", "LifterChargeMultiplier" }
+            .Count(key => Math.Abs(Num(key, 1.0) - 1.0) > 1e-9);
+        EngineeringDialogStyle.SetPageStatus(_multiplierPage, PageStatus.Ok, adjusted == 0 ? "all 1.00" : $"{adjusted} adjusted");
+        int zoneProducts = _zoneCombos.Values.Count(c => c.Product.SelectedIndex > 0);
+        EngineeringDialogStyle.SetPageStatus(_productsPage, PageStatus.Ok, zoneProducts == 0 ? "main only" : $"{zoneProducts} set");
+        if (_design is not null)
+            EngineeringDialogStyle.SetPageStatus(_previewPage, PageStatus.None, $"{_design.TotalExplosiveKg:0.0} kg");
     }
 
     private TabPage BuildZoneTab()

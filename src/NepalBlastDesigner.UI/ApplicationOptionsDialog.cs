@@ -12,7 +12,7 @@ internal sealed class ApplicationOptionsDialog : Form
 
     public ApplicationOptionsDialog(CanvasDisplayOptions current, int autosaveMinutes)
     {
-        Text = "Options";
+        Text = "Application options";
         Width = 620;
         Height = 520;
         MinimumSize = new Size(560, 470);
@@ -29,9 +29,8 @@ internal sealed class ApplicationOptionsDialog : Form
         _autosave.Value = Math.Clamp(autosaveMinutes, 1, 60);
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(new TabPage("Colours") { Controls = { Info("Neutral engineering theme with one blue accent. Additional themes are planned.") } });
         tabs.TabPages.Add(new TabPage("Display") { Controls = { DisplayPanel() } });
-        tabs.TabPages.Add(new TabPage("General") { Controls = { GeneralPanel() } });
+        tabs.TabPages.Add(new TabPage("Autosave") { Controls = { AutosavePanel() } });
 
         FlowLayoutPanel actions = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 82 };
@@ -43,7 +42,8 @@ internal sealed class ApplicationOptionsDialog : Form
         AcceptButton = ok;
         CancelButton = cancel;
         EngineeringDialogStyle.Apply(this, "Application options",
-            "Control the drawing display and local autosave behavior. Project-specific engineering settings are kept in Project Settings.", ok);
+            "Display and recovery preferences for this computer.", ok);
+        AutoScaleDimensions = new SizeF(96F, 96F);
     }
 
     // UI-31: options this dialog does not list (rulers, damage zones, hole bottoms ...) keep their current state.
@@ -70,11 +70,10 @@ internal sealed class ApplicationOptionsDialog : Form
         return panel;
     }
 
-    private Control GeneralPanel()
+    private Control AutosavePanel()
     {
         FlowLayoutPanel panel = Stack();
-        panel.Controls.Add(Row("Autosave interval (min)", _autosave));
-        panel.Controls.Add(Info("Language: English (Version 1.0). All internal units are SI metric."));
+        panel.Controls.Add(Row("Recovery copy interval (minutes)", _autosave));
         return panel;
     }
 
@@ -83,9 +82,9 @@ internal sealed class ApplicationOptionsDialog : Form
     {
         FlowLayoutPanel row = new() { Width = 430, Height = 32, WrapContents = false };
         row.Controls.Add(new Label { Text = label, Width = 220, TextAlign = ContentAlignment.MiddleLeft, Height = 26 });
+        value.AccessibleName = label;
         value.Width = 130;
         row.Controls.Add(value);
         return row;
     }
-    private static Label Info(string text) => new() { Dock = DockStyle.Fill, Text = text, Padding = new Padding(18), ForeColor = UiPalette.MutedText };
 }

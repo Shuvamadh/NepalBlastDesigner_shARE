@@ -2106,9 +2106,9 @@ static class Program
 
                 ribbon.SelectedTab = "Output";
                 Application.DoEvents();
-                if (!ribbon.VisibleCommandButtons.Any(b => string.Equals(b.Tag as string, RibbonCommands.Compute, StringComparison.Ordinal)))
+                if (!ribbon.Contains(ribbon.ComputeButton) || !string.Equals(ribbon.ComputeButton.Tag as string, RibbonCommands.Compute, StringComparison.Ordinal))
                 {
-                    throw new InvalidOperationException("Ribbon shell smoke failed: Output tab does not expose Compute.");
+                    throw new InvalidOperationException("Ribbon shell smoke failed: the Compute button is not shown on the Output tab.");
                 }
                 string[] cancelled = [RibbonCommands.Line, RibbonCommands.Arc, RibbonCommands.Circle];
                 foreach (string tab in expectedTabs)

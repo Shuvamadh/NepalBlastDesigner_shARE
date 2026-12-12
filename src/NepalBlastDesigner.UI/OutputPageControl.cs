@@ -68,7 +68,7 @@ internal sealed class OutputPageControl : UserControl
         actions.Controls.Add(mono);
         _actions = actions;
 
-        _modes.Alignment = TabAlignment.Bottom;
+        _modes.Alignment = TabAlignment.Top;   // mockup: view tabs sit above the drawing
         EngineeringTabs.Apply(_modes);
         _modes.Multiline = false;
         ConfigurePage(_modelPage, null);

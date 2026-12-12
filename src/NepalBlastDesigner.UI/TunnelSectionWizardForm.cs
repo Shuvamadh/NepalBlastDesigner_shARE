@@ -135,8 +135,8 @@ public sealed class TunnelSectionWizardForm : Form
         Button ok = new() { Text = "OK", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 80, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => ApplyAndClose();
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
         footer.Controls.Add(buttons, 1, 0);
         root.Controls.Add(footer, 0, 2);
 

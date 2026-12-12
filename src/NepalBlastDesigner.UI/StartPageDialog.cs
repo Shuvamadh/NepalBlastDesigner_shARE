@@ -108,10 +108,10 @@ internal sealed class StartPageDialog : Form
         }
         actions.Resize += (_, _) => FitActionCards();
         Shown += (_, _) => FitActionCards();
-        actions.Controls.Add(ActionButton("Start from a template", "Six Nepal design-basis templates give a complete starting design.", StartPageChoice.Template, primary: true));
-        actions.Controls.Add(ActionButton("Blank project", "Define the section and each design step yourself.", StartPageChoice.Blank, primary: false));
-        actions.Controls.Add(ActionButton("Open a project...", "Open a saved project file.", StartPageChoice.OpenProject, primary: false));
-        actions.Controls.Add(ActionButton("Open the demo design", "A complete example you can compute straight away.", StartPageChoice.OpenDemo, primary: false));
+        actions.Controls.Add(ActionButton("New from template", StartPageChoice.Template, primary: true));
+        actions.Controls.Add(ActionButton("New blank project", StartPageChoice.Blank, primary: false));
+        actions.Controls.Add(ActionButton("Open project…", StartPageChoice.OpenProject, primary: false));
+        actions.Controls.Add(ActionButton("Open demo project", StartPageChoice.OpenDemo, primary: false));
         actionHost.Controls.Add(actions);
 
         Label recentTitle = new()
@@ -201,11 +201,11 @@ internal sealed class StartPageDialog : Form
     /// <summary>Set when <see cref="Choice"/> is <see cref="StartPageChoice.OpenRecent"/>.</summary>
     public string? SelectedRecentPath { get; private set; }
 
-    private Button ActionButton(string text, string hint, StartPageChoice choice, bool primary)
+    private Button ActionButton(string text, StartPageChoice choice, bool primary)
     {
         Button button = new()
         {
-            Text = text + "\n" + hint,
+            Text = text,
             Width = 300,
             Height = 64,
             Margin = new Padding(0, 0, 0, 8),

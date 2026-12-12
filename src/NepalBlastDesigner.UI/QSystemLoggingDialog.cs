@@ -44,8 +44,8 @@ public sealed class QSystemLoggingDialog : Form
         content.Controls.Add(_panel);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+        buttons.Controls.Add(_ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(_cancel);
-        buttons.Controls.Add(_ok);
         Controls.Add(content);
         Controls.Add(buttons);
         Load += (_, _) =>

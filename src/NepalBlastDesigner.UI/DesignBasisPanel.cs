@@ -2,6 +2,7 @@
 using System.Windows.Forms;
 using NepalBlastDesigner.Core;
 using NepalBlastDesigner.Engine;
+using NepalBlastDesigner.Engine.Geometry;
 
 namespace NepalBlastDesigner.UI;
 
@@ -209,7 +210,7 @@ internal sealed class DesignBasisPanel : UserControl
         ], notReadyHint: "project name and tunnel name");
 
         AddGroup("Section", input.SectionDefinitionConfirmed, SectionEditRequested, [
-            ("Shape", input.GeometryType.ToString()),
+            ("Shape", TunnelSectionCatalog.DisplayName(input.GeometryType)),
             ("Width", $"{input.Width:0.###} m"),
             ("Height", $"{input.Height:0.###} m"),
             ("Advance (m)", $"{input.Advance:0.###}"),
@@ -220,7 +221,7 @@ internal sealed class DesignBasisPanel : UserControl
         }, notReadyHint: "shape, size, target advance");
 
         AddGroup("Rock", input.RockMassQualityConfirmed && BlastabilityMapper.HasRockInput(input), RockEditRequested, [
-            ("Rock type", input.RockType.ToString()),
+            ("Rock type", SplitWords(input.RockType.ToString())),
             ("Quality class", DoedClass(input)),
             // Display only: "Medium, from the rock class you chose (class III, DoED Table 6-7 ranges)" -> "Medium - class III (DoED Table 6-7)"
             // so it fits the two-line value cell; the full basis text stays in the reports and calc note.
@@ -232,7 +233,7 @@ internal sealed class DesignBasisPanel : UserControl
         ], notReadyHint: "rock type + Q or RMR class");
 
         AddGroup("Drilling", input.DrillingDetailsConfirmed, DrillingEditRequested, [
-            ("Equipment", input.DrillingEquipment.ToString()),
+            ("Equipment", SplitWords(input.DrillingEquipment.ToString())),
             ("Hole dia (mm)", $"{input.HoleDiameter:0.#}"),
             ("Relief dia/count", $"{input.EmptyHoleDiameter:0.#} mm / {(input.EmptyHoleCount <= 0 ? "auto" : input.EmptyHoleCount)}"),
             ("Accuracy", $"{input.DrillingAccuracyPercent:0.##} %"),
@@ -253,7 +254,7 @@ internal sealed class DesignBasisPanel : UserControl
         ], notReadyHint: "product + datasheet values");
 
         AddGroup("Firing", input.FiringDetailsConfirmed, FiringEditRequested, [
-            ("Detonator", input.DetonatorSystem.ToString()),
+            ("Detonator", SplitWords(input.DetonatorSystem.ToString())),
             ("Max kg/delay", $"{input.MaxChargePerDelay:0.##}"),
             ("PPV limit", $"{input.PpvLimit:0.##} mm/s")
         ], new Dictionary<string, InlineNumberSpec>
@@ -261,6 +262,7 @@ internal sealed class DesignBasisPanel : UserControl
             ["Max kg/delay"] = new("MaxChargePerDelay", input.MaxChargePerDelay, 0m, 500m, 2, 0.5m)
         }, notReadyHint: "detonator, delays, PPV limit");
 
+        int inputGroups = _pending.Count;
         if (design is not null)
         {
             Dictionary<HoleGroupType, int> counts = design.Pattern.Holes
@@ -272,8 +274,8 @@ internal sealed class DesignBasisPanel : UserControl
                 ("Explosive", $"{design.TotalExplosiveKg:0.0} kg"),
                 ("Specific charge", $"{design.SpecificCharge:0.###} kg/m³"),
                 .. SpecificChargeTargetRow(design),
-                ("Max kg/delay", $"{design.MaxChargePerDelayActual:0.##} kg"),
-                ("PPV", $"{design.PpvEstimate:0.##} mm/s"),
+                ("Max kg/delay", AgainstLimit(design.MaxChargePerDelayActual, input.MaxChargePerDelay, "kg")),
+                ("PPV", AgainstLimit(design.PpvEstimate, input.PpvLimit, "mm/s")),
                 ("Cut / Empty", $"{counts.GetValueOrDefault(HoleGroupType.Cut)} / {counts.GetValueOrDefault(HoleGroupType.Empty)}"),
                 ("Stoping / Contour", $"{counts.GetValueOrDefault(HoleGroupType.Stoping)} / {counts.GetValueOrDefault(HoleGroupType.Contour)}"),
                 ("Lifter", counts.GetValueOrDefault(HoleGroupType.Lifter).ToString())
@@ -287,6 +289,13 @@ internal sealed class DesignBasisPanel : UserControl
             ]);
         }
 
+        // Mockup: once a round is computed, its results lead the panel and the inputs follow.
+        if (_pending.Count > inputGroups)
+        {
+            List<GroupSpec> results = _pending.GetRange(inputGroups, _pending.Count - inputGroups);
+            _pending.RemoveRange(inputGroups, results.Count);
+            _pending.InsertRange(0, results);
+        }
         MarkNextStep();
         bool allComplete = _pending.Where(g => g.Title is "Project" or "Section" or "Rock" or "Drilling" or "Explosive" or "Firing").All(g => g.Complete);
         if (MissingItems.Count > 0)
@@ -315,7 +324,7 @@ internal sealed class DesignBasisPanel : UserControl
         DesignTraceEntry? target = design.MethodTrace.FirstOrDefault(t => t.Item.StartsWith("Specific charge target (primary", StringComparison.Ordinal));
         if (target is null) yield break;
         string basis = target.Item.Contains("NTNU", StringComparison.Ordinal) ? "NTNU envelope" : target.Item.Contains("V-cut", StringComparison.Ordinal) ? "V-cut anchor" : "";
-        yield return ("  Target", $"{target.Value:0.##} {target.Unit}" + (basis.Length > 0 ? $" ({basis})" : ""));
+        yield return ("  Target", $"{target.Value:0.##} {target.Unit.Replace("m3", "m³")}" + (basis.Length > 0 ? $" ({basis})" : ""));
     }
 
     private static readonly string[] StepOrder = ["Project", "Section", "Rock", "Drilling", "Explosive", "Firing"];
@@ -587,6 +596,17 @@ internal sealed class DesignBasisPanel : UserControl
     {
         try { return GeometryCalculator.Compute(input); }
         catch { return null; }
+    }
+
+    /// <summary>"3.2 kg (limit 4) ✓" or "... ▲" above the limit; no limit set = value only.</summary>
+    private static string AgainstLimit(double value, double limit, string unit) =>
+        limit > 0 ? $"{value:0.##} {unit}  (limit {limit:0.##}) {(value <= limit ? "✓" : "▲")}" : $"{value:0.##} {unit}";
+
+    /// <summary>Enum names for display: "NonElectric" -> "Non electric".</summary>
+    private static string SplitWords(string name)
+    {
+        string spaced = System.Text.RegularExpressions.Regex.Replace(name, "(?<=[a-z])(?=[A-Z])", " ");
+        return spaced.Length > 1 ? spaced[0] + spaced[1..].ToLowerInvariant() : spaced;
     }
 
     private static string Blank(string value) => string.IsNullOrWhiteSpace(value) ? "-" : value;

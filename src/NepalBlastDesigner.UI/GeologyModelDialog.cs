@@ -40,8 +40,8 @@ public sealed class GeologyModelDialog : Form
         Button ok = new() { Text = "Apply", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 90, DialogResult = DialogResult.Cancel };
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 42, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+        buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
 
         Controls.Add(tabs);
         Controls.Add(buttons);
