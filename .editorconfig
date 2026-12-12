@@ -1,0 +1,14 @@
+# INF-19: code-analysis settings for every project (AnalysisLevel latest-recommended in Directory.Build.props).
+# Warnings are errors, so a rule listed here as "suggestion" is one we have chosen not to enforce yet; each says why.
+root = true
+
+[*.cs]
+# CA1305 / CA1310 (culture in formatting and comparison): numbers that leave the program go through
+# InvariantCultureScope (engine, exports, calc note) or explicit invariant helpers (OpenCourant deck, Gmsh .geo);
+# the ~230 remaining sites are UI text shown in the user's own format or ASCII-only comparisons. Follow-up: INF-19b.
+dotnet_diagnostic.CA1305.severity = suggestion
+dotnet_diagnostic.CA1310.severity = suggestion
+# Performance / style rules with many hits and no behaviour effect at this size of program.
+dotnet_diagnostic.CA1822.severity = suggestion
+dotnet_diagnostic.CA1859.severity = suggestion
+dotnet_diagnostic.CA1861.severity = suggestion
