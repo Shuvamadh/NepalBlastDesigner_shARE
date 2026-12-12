@@ -299,6 +299,9 @@ internal sealed class TabStripHider : NativeWindow
     internal static void Attach(TabControl tabs)
     {
         tabs.TabStop = false; // focus lives in the page list, not on an invisible strip
+        // UI-69: single-line tab strips that overflow (ten pages in the field result dialog) add a scroll arrow
+        // control on top of the page; multi-line strips never do, and the strip is hidden either way.
+        tabs.Multiline = true;
         _ = new TabStripHider(tabs);
     }
 

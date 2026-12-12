@@ -42,7 +42,7 @@ internal sealed class SmokeWatchdog : IDisposable
         uint pid = (uint)Environment.ProcessId;
         EnumWindows((hwnd, _) =>
         {
-            GetWindowThreadProcessId(hwnd, out uint owner);
+            if (GetWindowThreadProcessId(hwnd, out uint owner) == 0) return true; // no owner: not our window
             if (owner != pid || !IsWindowVisible(hwnd)) return true;
             StringBuilder text = new();
             EnumChildWindows(hwnd, (child, _) =>
@@ -59,14 +59,14 @@ internal sealed class SmokeWatchdog : IDisposable
     private static string TextOf(IntPtr hwnd)
     {
         StringBuilder sb = new(512);
-        GetWindowText(hwnd, sb, sb.Capacity);
+        _ = GetWindowText(hwnd, sb, sb.Capacity);
         return sb.ToString();
     }
 
     private static string ClassOf(IntPtr hwnd)
     {
         StringBuilder sb = new(256);
-        GetClassName(hwnd, sb, sb.Capacity);
+        _ = GetClassName(hwnd, sb, sb.Capacity);
         return sb.ToString();
     }
 
@@ -76,7 +76,9 @@ internal sealed class SmokeWatchdog : IDisposable
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+#pragma warning disable CA1838 // smoke-only diagnostics; a StringBuilder buffer is fine here
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
+#pragma warning restore CA1838
 }
 #endif

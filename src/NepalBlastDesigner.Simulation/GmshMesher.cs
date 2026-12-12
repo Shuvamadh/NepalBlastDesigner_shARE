@@ -175,7 +175,7 @@ public static class GmshMshParser
                 case "$MeshFormat":
                 {
                     string[] f = lines[i++].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (f.Length < 2 || !f[0].StartsWith("2", StringComparison.Ordinal))
+                    if (f.Length < 2 || !f[0].StartsWith('2'))
                         throw new FormatException($"Unsupported MSH version '{f.FirstOrDefault()}'; version 2.x ASCII is required (gmsh -format msh2).");
                     if (f[1] != "0") throw new FormatException("Binary MSH is not supported; use ASCII.");
                     sawFormat = true;

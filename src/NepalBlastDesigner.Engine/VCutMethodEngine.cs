@@ -633,7 +633,7 @@ public static class VCutMethodEngine
         // the invert corner a doubled charged pair. Suppress the terminus; the corner lifter
         // covers it.
         List<BlastHole> cornerLifters = PatternLayoutUtil.CornerLifters(holes);
-        double cornerClearance = PatternLayoutUtil.CornerLifterClearance(input, sLift);
+        double cornerClearance = PatternLayoutUtil.CornerLifterClearance(input, sContour);
         int cornerOmissions = 0;
         ContourBeddingRule? beddingRule = ContourBeddingRule.Resolve(input);
         BoundaryArcSampler.Result stations = PatternLayoutUtil.ContourStations(section, sContour, beddingRule);
@@ -666,14 +666,19 @@ public static class VCutMethodEngine
                 $"Smooth-blasting {zone} contour; S = {sContour:F2} m, q = {qContour:F2} kg/m");
         }
 
+        int wallFoot = PatternLayoutUtil.FillWallFoot(holes, section, sContour, cornerClearance, (x, y) =>
+            PatternLayoutUtil.AddHole(holes, input, HoleGroupType.Contour, x, y, input.HoleDiameter, L,
+                qContour, 1.0, input.LookoutAngle, stem,
+                $"Smooth-blasting wall contour (wall foot, ENG-46); S = {sContour:F2} m, q = {qContour:F2} kg/m"));
         trace.Add(PatternLayoutUtil.SlidTrace(slidCount));
+        trace.Add(PatternLayoutUtil.WallFootTrace(wallFoot, sContour, cornerClearance));
         PatternLayoutUtil.AddContourSpacingTraces(trace, section, holes, sContour, stations, beddingRule, SrcPHL);
         trace.Add(new("Wall-contour terminus omitted at invert corner", cornerOmissions, "-",
-            $"Corner clearance = max(S_lifter {sLift:F2} m, minimum production collar clearance {PatternLayoutUtil.MinimumCollarClearance(input):F2} m) " +
+            $"Corner clearance = max({PatternLayoutUtil.WallFootClearanceFactor:0.##} x S_contour {PatternLayoutUtil.WallFootClearanceFactor * sContour:F2} m, minimum production collar clearance {PatternLayoutUtil.MinimumCollarClearance(input):F2} m) " +
             $"= {cornerClearance:F2} m. A wall-contour station closer than that to a corner lifter would put two charged collars at one invert " +
             "corner; the corner is a single station in the lifter row, so the contour terminus is dropped and the corner lifter covers it. " +
             "A value of 0 means no station was close enough for the rule to fire on this section.",
-            "S9_IMPLEMENTATION_PLAN_2026-08-23.md item (d), threshold approved by the owner 2026-08-25 - project layout rule, not a published " +
+            "S9_IMPLEMENTATION_PLAN_2026-08-23.md item (d), threshold approved by the owner 2026-08-25, revised to 0.75 x S_contour by ENG-46 (2026-12-12) - project layout rule, not a published " +
             "constant; corner-is-one-station basis: " + PatternLayoutUtil.LifterFullSpanCitation));
     }
 

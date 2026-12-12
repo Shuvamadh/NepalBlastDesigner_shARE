@@ -176,7 +176,7 @@ internal static class SimulationTests
 
         foreach (string kw in new[] { "/BEGIN", "/ANALY", "/MAT/PLAS_JOHNS/1", "/FAIL/GENE1/1", "/PROP/SOLID/1", "/PART/1", "/NODE", "/QUAD/1", "/BCS/NRF/1", "/GRNOD/NODE/10000", "/CLOAD/1", "/FUNCT/100", "/END" })
             Check.That(s.Contains(kw, StringComparison.Ordinal), $"starter deck contains {kw}");
-        Check.That(s.Contains("/ANALY") && s.Split('\n').SkipWhile(l => !l.StartsWith("/ANALY", StringComparison.Ordinal)).Skip(2).First().Trim().StartsWith("2", StringComparison.Ordinal), "/ANALY N2D3D = 2 (plane strain)");
+        Check.That(s.Contains("/ANALY") && s.Split('\n').SkipWhile(l => !l.StartsWith("/ANALY", StringComparison.Ordinal)).Skip(2).First().Trim().StartsWith('2'), "/ANALY N2D3D = 2 (plane strain)");
         Check.That(s.Contains((2650.0).ToString("E12", CultureInfo.InvariantCulture)), "rock density from the input (kg/m3)");
         Check.That(s.Contains((31e9).ToString("E12", CultureInfo.InvariantCulture)), "Young's modulus from the input (Pa)");
         Check.That(s.Contains((0.22).ToString("E12", CultureInfo.InvariantCulture)), "Poisson's ratio from the input");

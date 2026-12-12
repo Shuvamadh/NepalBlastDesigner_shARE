@@ -17,25 +17,18 @@ public sealed class FieldResultForm : Form
     private readonly ComboBox _recordType = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly DateTimePicker _blastDate = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Top };
     private readonly DateTimePicker _verificationDate = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Top };
-    private readonly Label _header = new()
-    {
-        Dock = DockStyle.Top,
-        Height = 40,
-        BorderStyle = BorderStyle.FixedSingle,
-        BackColor = Color.FromArgb(245, 245, 235),
-        Padding = new Padding(8),
-        TextAlign = ContentAlignment.MiddleLeft,
-        AutoEllipsis = true
-    };
+    // UI-69: the data-quality verdict sits in the footer (one line) and in the Checks pane; it was a coloured band.
     private readonly Label _qualityPreview = new()
     {
-        Dock = DockStyle.Bottom,
-        Height = 54,
-        BorderStyle = BorderStyle.FixedSingle,
-        Padding = new Padding(8),
-        TextAlign = ContentAlignment.MiddleLeft
+        Dock = DockStyle.Fill,
+        AutoSize = false,
+        AutoEllipsis = true,
+        TextAlign = ContentAlignment.MiddleLeft,
+        UseMnemonic = false
     };
-    private FlowLayoutPanel _host = null!;
+    // UI-69: one page per section in the engineering dialog shell (page list, Checks pane, footer), as in the mockup.
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly Dictionary<string, TabPage> _pages = new(StringComparer.Ordinal);
     private readonly double _plannedAdvance;
     private readonly string _chainage;
     private readonly LearningFeatureSnapshot _learningFeatures;
@@ -54,7 +47,6 @@ public sealed class FieldResultForm : Form
 
     public FieldResultForm(double plannedAdvance, string chainage, FieldResult? existing, LearningFeatureSnapshot? learningFeatures)
     {
-        AutoScaleMode = AutoScaleMode.Dpi;
         _plannedAdvance = plannedAdvance;
         _chainage = chainage;
         _learningFeatures = learningFeatures ?? new LearningFeatureSnapshot
@@ -64,32 +56,18 @@ public sealed class FieldResultForm : Form
         };
         Result = existing is null ? new FieldResult() : Clone(existing);
         Text = existing is null ? "Add Field Result" : "Edit Field Result";
-        Width = 620;
-        Height = 860;
-        MinimumSize = new Size(620, 500);
+        Width = 820;
+        Height = 600;
+        MinimumSize = new Size(700, 520);
         StartPosition = FormStartPosition.CenterParent;
-        FormBorderStyle = FormBorderStyle.Sizable;
-        MaximizeBox = true;
-        MinimizeBox = false;
-        Build();
-        // UI-58: set last. Setting it marks the form for one scaling pass at the next layout; set before the
-        // controls exist, that pass ran before the window had its DPI (factor 1) and the sizes never grew.
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        DialogScreenFit.Attach(this);
+        Button ok = Build();
+        // Apply sets the 96-dpi scaling basis last, after every control exists (UI-58), and attaches DialogScreenFit.
+        EngineeringDialogStyle.Apply(this, existing is null ? "Add field result" : "Edit field result", BuildHeaderText(), ok, withChecks: true);
+        RefreshQualityPreview();
     }
 
-    private void Build()
+    private Button Build()
     {
-        _host = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(12)
-        };
-
-        _header.Text = BuildHeaderText();
 
         // Identity
         TableLayoutPanel identity = Section("Identity");
@@ -100,7 +78,7 @@ public sealed class FieldResultForm : Form
         Add(identity, "Contractor / crew", Box("ContractorCrew", Result.ContractorCrew));
         Add(identity, "Shift", Box("Shift", Result.Shift));
         // Items.AddRange before SelectedItem, as for the two ratings below. Only Production calibrates.
-        _recordType.Items.AddRange(Enum.GetValues(typeof(RecordType)).Cast<object>().ToArray());
+        _recordType.Items.AddRange(Enum.GetValues<RecordType>().Cast<object>().ToArray());
         _recordType.SelectedItem = Result.RecordType;
         Add(identity, "Record type", _recordType);
 
@@ -129,8 +107,8 @@ public sealed class FieldResultForm : Form
         TableLayoutPanel frag = Section("Fragmentation & quality");
         // Items.AddRange (not DataSource) so an incoming SelectedItem sticks reliably before
         // the handle is created - keeps the load->edit->save round-trip lossless.
-        _contour.Items.AddRange(Enum.GetValues(typeof(PerimeterQuality)).Cast<object>().ToArray());
-        _fragmentation.Items.AddRange(Enum.GetValues(typeof(FragmentationQuality)).Cast<object>().ToArray());
+        _contour.Items.AddRange(Enum.GetValues<PerimeterQuality>().Cast<object>().ToArray());
+        _fragmentation.Items.AddRange(Enum.GetValues<FragmentationQuality>().Cast<object>().ToArray());
         _contour.SelectedItem = Result.ContourQualityRating;
         _fragmentation.SelectedItem = Result.FragmentationRating;
         _underbreak.Checked = Result.UnderbreakObserved;
@@ -190,7 +168,10 @@ public sealed class FieldResultForm : Form
         WireQualityPreviewEvents();
         RefreshQualityPreview();
 
-        FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+        TableLayoutPanel footer = new() { Dock = DockStyle.Bottom, Height = 44, ColumnCount = 2, RowCount = 1 };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        FlowLayoutPanel buttons = new() { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
         Button ok = new() { Text = "Save", Width = 90, DialogResult = DialogResult.OK };
         Button cancel = new() { Text = "Cancel", Width = 90, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) =>
@@ -201,16 +182,15 @@ public sealed class FieldResultForm : Form
         };
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
+        footer.Controls.Add(_qualityPreview, 0, 0);
+        footer.Controls.Add(buttons, 1, 0);
 
-        // Docking order: Fill first, then edges claimed outside-in (buttons then preview at
-        // the bottom, header at the top).
-        Controls.Add(_host);
-        Controls.Add(buttons);
-        Controls.Add(_qualityPreview);
-        Controls.Add(_header);
+        Controls.Add(_tabs);
+        Controls.Add(footer);
 
         AcceptButton = ok;
         CancelButton = cancel;
+        return ok;
     }
 
     private string BuildHeaderText()
@@ -219,8 +199,11 @@ public sealed class FieldResultForm : Form
         double planned = _learningFeatures.PlannedAdvance > 0 ? _learningFeatures.PlannedAdvance : _plannedAdvance;
         int holes = _learningFeatures.TotalHoleCount > 0 ? _learningFeatures.TotalHoleCount : 0;
         double pf = _learningFeatures.PlannedSpecificCharge > 0 ? _learningFeatures.PlannedSpecificCharge : 0;
-        string cut = _learningFeatures.CutMethod.ToString();
-        return $"Reconciling: {chain} · planned advance {planned:F2} m · {holes} holes · design PF {pf:F2} kg/m³ · {cut}";
+        // UI-69: only what is known (no "1 holes" or "PF 0.00" when no design is attached).
+        List<string> parts = [$"Reconciling {chain}", $"planned advance {planned:F2} m"];
+        if (holes > 1) parts.Add($"{holes} holes");
+        if (pf > 0) parts.Add($"design specific charge {pf:F2} kg/m³");
+        return string.Join(" · ", parts) + ". Only Production records with an actual advance are used for calibration.";
     }
 
     private void WireQualityPreviewEvents()
@@ -249,17 +232,48 @@ public sealed class FieldResultForm : Form
         DataQualityGrade grade = DataQualityChecker.Score(preview, features);
         bool usedForCalibration = DataQualityChecker.IsCalibrationEligible(preview, features);
         string explanation = DataQualityChecker.Explain(preview, features);
-        _qualityPreview.Text = $"Data quality: {grade} | Used for calibration: {(usedForCalibration ? "Yes" : "No")}\r\n{explanation}";
-        _qualityPreview.BackColor = grade switch
+        // One line in the footer; the reasons are listed in the Checks pane.
+        _qualityPreview.Text = $"Data quality: {grade} | Used for calibration: {(usedForCalibration ? "Yes" : "No")}";
+        _qualityPreview.ForeColor = grade switch
         {
-            DataQualityGrade.A => Color.FromArgb(220, 242, 224),
-            DataQualityGrade.B => Color.FromArgb(235, 247, 221),
-            DataQualityGrade.C => Color.FromArgb(255, 247, 206),
-            DataQualityGrade.D => Color.FromArgb(255, 230, 190),
-            _ => Color.FromArgb(255, 218, 218)
+            DataQualityGrade.A or DataQualityGrade.B => UiPalette.Ok,
+            DataQualityGrade.C or DataQualityGrade.D => UiPalette.Stale,
+            _ => Color.FromArgb(179, 38, 30)
         };
-        _qualityPreview.ForeColor = grade is DataQualityGrade.X ? Color.DarkRed : Color.Black;
+        UpdatePagesAndChecks(preview, grade, usedForCalibration, explanation);
     }
+
+    /// <summary>UI-69: page-list summaries and the Checks pane, from the same record the quality preview scores.</summary>
+    private void UpdatePagesAndChecks(FieldResult r, DataQualityGrade grade, bool usedForCalibration, string explanation)
+    {
+        if (_pages.Count == 0) return;
+        void Page(string name, PageStatus status, string? meta)
+        {
+            if (_pages.TryGetValue(name, out TabPage? page)) EngineeringDialogStyle.SetPageStatus(page, status, meta);
+        }
+        Page("Identity", string.IsNullOrWhiteSpace(r.Chainage) ? PageStatus.Todo : PageStatus.Ok, r.RecordType.ToString());
+        Page("Advance & pull", r.ActualAdvance > 0 ? PageStatus.Ok : PageStatus.Todo,
+            r.ActualAdvance > 0 && r.PlannedAdvance > 0 ? $"pull {r.ActualAdvance / r.PlannedAdvance:P0}" : "actual missing");
+        Page("Overbreak", PageStatus.None, r.MeasuredOverbreak > 0 ? $"{r.MeasuredOverbreak:0.00} m" : null);
+        Page("Cycle times (h)", PageStatus.None, CycleHours(r) > 0 ? $"{CycleHours(r):0.#} h" : null);
+        Page("Vibration", PageStatus.None, r.PPVMeasured > 0 ? $"{r.PPVMeasured:0.#} mm/s" : null);
+        Page("Sign-off", string.IsNullOrWhiteSpace(r.VerifiedBy) ? PageStatus.Todo : PageStatus.Ok,
+            string.IsNullOrWhiteSpace(r.VerifiedBy) ? "not verified" : r.VerifiedBy.Trim());
+
+        DialogCheckLevel level = grade switch
+        {
+            DataQualityGrade.A or DataQualityGrade.B => DialogCheckLevel.Ok,
+            DataQualityGrade.C or DataQualityGrade.D => DialogCheckLevel.Warning,
+            _ => DialogCheckLevel.Error
+        };
+        List<DialogCheck> checks = [new(level, null, $"Data quality {grade}; {(usedForCalibration ? "used" : "not used")} for calibration.")];
+        foreach (string line in explanation.Split(['\r', '\n', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(4))
+            checks.Add(new(level == DialogCheckLevel.Ok ? DialogCheckLevel.Info : level, null, line));
+        EngineeringDialogStyle.SetChecks(this, checks);
+    }
+
+    private static double CycleHours(FieldResult r) =>
+        r.DrillingTimeHours + r.ChargingTimeHours + r.VentilationTimeHours + r.MuckingTimeHours + r.SupportTimeHours;
 
     private static LearningFeatureSnapshot CloneFeatures(LearningFeatureSnapshot source) => new()
     {
@@ -294,7 +308,7 @@ public sealed class FieldResultForm : Form
 
     private TextBox Box(string key, string value, bool multiline = false)
     {
-        TextBox box = new() { Dock = DockStyle.Top, Text = value, Multiline = multiline, Height = multiline ? 56 : 23 };
+        TextBox box = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, Text = value, Multiline = multiline, Height = multiline ? 56 : 23 };
         _boxes[key] = box;
         return box;
     }
@@ -309,20 +323,14 @@ public sealed class FieldResultForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(4)
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 380));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        GroupBox group = new()
-        {
-            Text = title.Replace("&", "&&"), // render literal ampersands, not mnemonics
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8, 4, 8, 8),
-            Margin = new Padding(0, 0, 0, 10),
-            MinimumSize = new Size(584, 0)
-        };
-        group.Controls.Add(table);
-        _host.Controls.Add(group);
+        // UI-69: one page per section; the page scrolls vertically only (the table fills the width).
+        TabPage page = new(title) { AutoScroll = true, Padding = new Padding(8) };
+        page.Controls.Add(table);
+        _tabs.TabPages.Add(page);
+        _pages[title] = page;
         return table;
     }
 
@@ -330,7 +338,12 @@ public sealed class FieldResultForm : Form
     {
         int row = table.RowCount++;
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        table.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoSize = false, Height = 24 }, 0, row);
+        table.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoSize = false, Height = 24, UseMnemonic = false }, 0, row);
+        // UI-69: value controls are centred on their label row and stretch with the page (no Dock = Top offsets).
+        if (control.Dock == DockStyle.Top) control.Dock = DockStyle.None;
+        if (control is not CheckBox) control.Anchor = control is ComboBox ? AnchorStyles.Left : AnchorStyles.Left | AnchorStyles.Right;
+        if (control is ComboBox combo) combo.MinimumSize = new Size(200, 0); // a Width set here came out 0 in the auto-sized table
+        control.Margin = new Padding(0, 4, 0, 4);
         table.Controls.Add(control, 1, row);
     }
 

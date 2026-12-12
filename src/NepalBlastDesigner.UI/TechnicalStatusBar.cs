@@ -25,6 +25,17 @@ internal sealed class TechnicalStatusRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { }
 
+    /// <summary>UI-20: a status label that is too narrow ends in "..." (full text in its tooltip) instead of a cut letter.</summary>
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        if (e.Item is ToolStripStatusLabel { Spring: true } label)
+        {
+            e.TextFormat |= TextFormatFlags.EndEllipsis;
+            label.ToolTipText = TextRenderer.MeasureText(label.Text, label.Font).Width > e.TextRectangle.Width ? label.Text : null;
+        }
+        base.OnRenderItemText(e);
+    }
+
     protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
     {
         if (e.Item is not ToolStripButton button) { base.OnRenderButtonBackground(e); return; }

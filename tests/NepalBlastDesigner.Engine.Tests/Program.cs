@@ -119,6 +119,8 @@ List<(string Name, Action Test)> tests =
     ("ENG-35: seven RMR89 orientation classes give the expected adjustment and factors, overbreak always 1.0", Eng35StructuralCorrectionTests.SevenOrientationClassesHaveExpectedAdjustmentAndFactors),
     ("ENG-35: no mapped orientation means no structural correction", Eng35StructuralCorrectionTests.NoOrientationMeansNoCorrection),
     ("ENG-36: equal-arc contour spacing matches the traced S with and without bedding (NTNU and V-cut)", Eng36ContourSpacingTests.BuiltContourSpacingMatchesTracedS),
+    ("ENG-45: ANFO keeps the NTNU table geometry (fE capped at 1.0); weaker loading still densifies", Eng45Eng46Tests.AnfoKeepsNtnuTableGeometry),
+    ("ENG-46: corner lifter to nearest wall contour stays within 0.75-1.5 S on D, rectangular, horseshoe and D-section faces", Eng45Eng46Tests.WallFootWithinContourBand),
     ("ENG-35/NTNU 3.4: flat bedding tightens wall contour spacing relative to the crown", Eng36ContourSpacingTests.FlatBeddingTightensWallsRelativeToCrown),
     ("ENG-35/NTNU 3.4: steep bedding parallel to the axis tightens crown contour spacing relative to the walls", Eng36ContourSpacingTests.SteepBeddingParallelToAxisTightensCrownRelativeToWalls),
     ("ENG-35/NTNU 3.4: no orientation means no bedding-rule trace and a mirror-symmetric contour", Eng36ContourSpacingTests.NoOrientationMeansNoBeddingRuleAndLeftRightSymmetry),
@@ -2162,7 +2164,8 @@ static void Eng26CutValidityGuards()
 static class Eng11Snapshot
 {
     // Re-approved by owner 2026-12-07 (ENG-36 equal-arc contour spacing): 96.14 -> 90.26 kg (fewer contour holes).
-    public const double VCutTotalChargeKg = 90.26;
-    public const double VCutSpecificCharge = 1.050609; // re-approved by owner 2026-12-07 (ENG-36 equal-arc contour spacing); was 1.119051
+    // Re-pinned 2026-12-12 for ENG-46 (owner: "do what is the good blasting pattern"): 90.26 -> 92.22 kg (wall-foot contour holes).
+    public const double VCutTotalChargeKg = 92.22;
+    public const double VCutSpecificCharge = 1.073423; // ENG-46 2026-12-12 (wall-foot contour holes); was 1.050609 (ENG-36), 1.119051
 }
 

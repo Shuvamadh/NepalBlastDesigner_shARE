@@ -263,16 +263,24 @@ public static class NtnuMethodEngine
         double energyRatioRaw = smallHoleRow
             ? qAvail * sAnfo / (NtnuTableBasisChargeKgPerM * NtnuTableBasisWeightStrength)
             : 1.0;
-        double energyRatio = Math.Clamp(energyRatioRaw, 0.5, 1.5);
+        double energySane = Math.Clamp(energyRatioRaw, 0.5, 1.5);
+        // ENG-45 (owner-approved 2026-12-12): the correction only densifies. Loading weaker than the NTNU basis breaks a
+        // smaller area per hole (OD-1 option B); loading at or above the basis keeps the NTNU table geometry, because
+        // NTNU's burdens depend on hole diameter and blastability only (Zare & Bruland 2006 Table 4) and its explosive
+        // effect is carried by the necessary charging (Figs 4/5). Before ENG-45, ANFO in 45 mm holes (fE 1.19) got a
+        // sparser pattern than NTNU: 33 holes for the Zare & Bruland sec. 4.6 face where NTNU needs 45.
+        double energyRatio = Math.Min(1.0, energySane);
+        bool energyCapped = energySane > 1.0;
         double energyScale = Math.Sqrt(energyRatio);
         trace.Add(new("NTNU energy correction fE", Math.Round(energyRatio, 3), "-",
             smallHoleRow
                 ? $"fE = (q*s)_actual / (q*s)_basis = ({qAvail:F2} kg/m x {sAnfo:F2}) / ({NtnuTableBasisChargeKgPerM:F2} kg/m x {NtnuTableBasisWeightStrength:F2}) = {energyRatioRaw:F3}" +
-                  (Math.Abs(energyRatioRaw - energyRatio) > 1e-9 ? ", CLAMPED to 0.5-1.5 - check the explosive data" : "") +
+                  (Math.Abs(energyRatioRaw - energySane) > 1e-9 ? ", CLAMPED to 0.5-1.5 - check the explosive data" : "") +
+                  (energyCapped ? $"; CAPPED at 1.000: loading at or above the NTNU basis keeps the table geometry (ENG-45)" : "") +
                   $"; area per hole x fE, so B and S x sqrt(fE) = {energyScale:F3} for lifters, easers and the row nearest the contour; never for the contour. " +
                   $"Basis = NTNU worked example (Kemix A, aluminised cartridged emulsion); its weight strength {NtnuTableBasisWeightStrength:F2} relative to ANFO is DERIVED with the Langefors formula from the manufacturer's energy 3.7 MJ/kg and gas volume 1040 dm3/kg (ENGINEERING APPROXIMATION: present-day product data)"
                 : "not applied: the 64 mm table row (2A-05 Table 3.3) is taken as it stands (engineering approximation - no basis loading is recorded for it)",
-            "NTNU 2A-05 sec. 6.14 and Table 6.1 (Kemix A, easers 3.85 kg over 3.0 m = 1.28 kg/m); FORCIT product catalogue 2026 (Kemix A, ANFO); Langefors & Kihlstrom 1963 (weight strength; burden proportional to sqrt(q*s)); roadmap OD-1 option B; ENG-16"));
+            "NTNU 2A-05 sec. 6.14 and Table 6.1 (Kemix A, easers 3.85 kg over 3.0 m = 1.28 kg/m); FORCIT product catalogue 2026 (Kemix A, ANFO); Langefors & Kihlstrom 1963 (weight strength; burden proportional to sqrt(q*s)); roadmap OD-1 option B; ENG-16; cap at 1.0 ENG-45 (owner-approved 2026-12-12)"));
 
         double zoneScale = lengthScale * energyScale;
         bool diameterClamped = NtnuBurdenSpacingCatalog.IsDiameterOutsideTables(input.HoleDiameter);
@@ -1200,7 +1208,7 @@ public static class NtnuMethodEngine
         // Snapshot the corner lifters before the loop so the rule stays exactly mirror-symmetric
         // regardless of the order stations are placed in.
         List<BlastHole> cornerLifters = PatternLayoutUtil.CornerLifters(holes);
-        double cornerClearance = PatternLayoutUtil.CornerLifterClearance(input, sLift);
+        double cornerClearance = PatternLayoutUtil.CornerLifterClearance(input, sContour);
         int cornerOmissions = 0;
         ContourBeddingRule? beddingRule = ContourBeddingRule.Resolve(input);
         BoundaryArcSampler.Result stations = PatternLayoutUtil.ContourStations(section, sContour, beddingRule);
@@ -1234,14 +1242,19 @@ public static class NtnuMethodEngine
                 $"NTNU smooth-blasting {zone} contour; S = {sContour:F2} m; DoED Table 3-26 roof charge");
         }
 
+        int wallFoot = PatternLayoutUtil.FillWallFoot(holes, section, sContour, cornerClearance, (x, y) =>
+            PatternLayoutUtil.AddHole(holes, input, HoleGroupType.Contour, x, y, input.HoleDiameter, L,
+                q, BottomShare(L, stem, 1.0 / 6.0), input.LookoutAngle, stem,
+                $"NTNU smooth-blasting wall contour (wall foot, ENG-46); S = {sContour:F2} m; DoED Table 3-26 roof charge"));
         trace.Add(PatternLayoutUtil.SlidTrace(slidCount));
+        trace.Add(PatternLayoutUtil.WallFootTrace(wallFoot, sContour, cornerClearance));
         PatternLayoutUtil.AddContourSpacingTraces(trace, section, holes, sContour, stations, beddingRule, "Zare & Bruland 2006 Table 2; Vegnormal N500 smooth blasting");
         trace.Add(new("Wall-contour terminus omitted at invert corner", cornerOmissions, "-",
-            $"Corner clearance = max(S_lifter {sLift:F2} m, minimum production collar clearance {PatternLayoutUtil.MinimumCollarClearance(input):F2} m) " +
+            $"Corner clearance = max({PatternLayoutUtil.WallFootClearanceFactor:0.##} x S_contour {PatternLayoutUtil.WallFootClearanceFactor * sContour:F2} m, minimum production collar clearance {PatternLayoutUtil.MinimumCollarClearance(input):F2} m) " +
             $"= {cornerClearance:F2} m. A wall-contour station closer than that to a corner lifter would put two charged collars at one invert " +
             "corner; the corner is a single station in the lifter row, so the contour terminus is dropped and the corner lifter covers it. " +
             "A value of 0 means no station was close enough for the rule to fire on this section.",
-            "S9_IMPLEMENTATION_PLAN_2026-08-23.md item (d), threshold approved by the owner 2026-08-25 - project layout rule, not a published " +
+            "S9_IMPLEMENTATION_PLAN_2026-08-23.md item (d), threshold approved by the owner 2026-08-25, revised to 0.75 x S_contour by ENG-46 (2026-12-12) - project layout rule, not a published " +
             "constant; corner-is-one-station basis: " + PatternLayoutUtil.LifterFullSpanCitation));
     }
 

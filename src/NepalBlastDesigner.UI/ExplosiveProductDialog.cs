@@ -26,7 +26,8 @@ public sealed class ExplosiveProductDialog : Form
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
         TabPage libraryPage = BuildLibraryTab(), productPage = BuildProductTab(), cartridge = BuildCartridgeTab();
-        tabs.TabPages.AddRange([libraryPage, productPage, cartridge, BuildSuitabilityTab(), BuildDerivedTab()]);
+        TabPage suitability = BuildSuitabilityTab(), derived = BuildDerivedTab();
+        tabs.TabPages.AddRange([libraryPage, productPage, cartridge, suitability, derived]);
 
         FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button ok = new() { Text = "Apply", Width = 96 };
@@ -51,9 +52,27 @@ public sealed class ExplosiveProductDialog : Form
             EngineeringDialogStyle.SetPageStatus(productPage, string.IsNullOrWhiteSpace(p.ProductName) ? PageStatus.Todo : PageStatus.Ok,
                 string.IsNullOrWhiteSpace(p.ProductName) ? "name needed" : $"{p.Density:0} kg/m³");
             EngineeringDialogStyle.SetPageStatus(cartridge, PageStatus.Ok, $"Ø {p.CartridgeDiameter:0.#} mm");
+            EngineeringDialogStyle.SetPageStatus(suitability, p.UndergroundSuitable ? PageStatus.Ok : PageStatus.Warning,
+                p.UndergroundSuitable ? $"water {p.WaterResistance.ToString().ToLowerInvariant()}" : "not underground");
+            (double kgPerM, _) = Derive(p);
+            EngineeringDialogStyle.SetPageStatus(derived, PageStatus.Ok, $"{kgPerM:0.00} kg/m");
+            // UI-68: the Checks pane says what the page list flags (mockup "Explosive Library").
+            List<DialogCheck> checks = [];
+            if (!verified)
+                checks.Add(new(DialogCheckLevel.Warning, null, $"{p.ProductName} is {ProductStatus.Label(p.VerificationStatus).ToLowerInvariant()}: attach the supplier datasheet before field use."));
+            if (_holeDiameterMm > 0 && p.CartridgeDiameter > 0)
+            {
+                checks.Add(p.CartridgeDiameter < _holeDiameterMm
+                    ? new(DialogCheckLevel.Ok, null, $"Cartridge Ø {p.CartridgeDiameter:0.#} mm fits hole Ø {_holeDiameterMm:0.#} mm (coupling d/D {p.CartridgeDiameter / _holeDiameterMm:0.00}).")
+                    : new(DialogCheckLevel.Error, null, $"Cartridge Ø {p.CartridgeDiameter:0.#} mm does not fit hole Ø {_holeDiameterMm:0.#} mm."));
+            }
+            if (!p.UndergroundSuitable)
+                checks.Add(new(DialogCheckLevel.Warning, null, $"{p.ProductName} is not marked suitable for underground use."));
+            EngineeringDialogStyle.SetChecks(this, checks);
         }
         Summaries();
         tabs.SelectedIndexChanged += (_, _) => Summaries();
+        _refreshSummaries = Summaries; // HoleDiameterMm is set after the constructor (object initializer)
     }
 
     // UI-61: the library page is a grid of products with a filter, the derived values of the highlighted product for
@@ -69,6 +88,7 @@ public sealed class ExplosiveProductDialog : Form
     private readonly Label _libraryNote = new() { Dock = DockStyle.Fill, ForeColor = UiPalette.MutedText, UseMnemonic = false,
         Text = "The selected product is used for every charged hole in this round; only the quantity changes by zone. Templates may be supplier or product placeholders unless marked datasheet verified." };
     private double _holeDiameterMm;
+    private Action? _refreshSummaries;
 
     /// <summary>
     /// Hole diameter of the round, mm, for the "Derived" grid of the Library page. 0 = not given: the coupling ratio is left out.
@@ -77,7 +97,7 @@ public sealed class ExplosiveProductDialog : Form
     public double HoleDiameterMm
     {
         get => _holeDiameterMm;
-        set { _holeDiameterMm = value; RefreshDerived(); }
+        set { _holeDiameterMm = value; RefreshDerived(); _refreshSummaries?.Invoke(); }
     }
 
     private ExplosiveProduct? SelectedLibraryProduct =>
@@ -113,25 +133,29 @@ public sealed class ExplosiveProductDialog : Form
         EngineeringGrid.Apply(_libraryGrid);
         AddLibraryColumn("Product", "Product", 44, false);
         AddLibraryColumn("Type", "Type", 15, false);
-        AddLibraryColumn("Density", "Density [kg/m\u00B3]", 12, true);
+        AddLibraryColumn("Density", "\u03C1 [kg/m\u00B3]", 12, true); // mockup header; "Density" in its tooltip
+        _libraryGrid.Columns["Density"]!.ToolTipText = "Density";
         AddLibraryColumn("Diameter", "\u00D8 [mm]", 7, true);
         AddLibraryColumn("VOD", "VOD [m/s]", 9, true);
         AddLibraryColumn("RWS", "RWS [%]", 7, true);
         AddLibraryColumn("Water", "Water", 10, false);
-        AddLibraryColumn("Status", "Status", 20, false);
+        AddLibraryColumn("Status", "Status", 14, false);
         _libraryGrid.ShowCellToolTips = true;
+        _libraryGrid.ScrollBars = ScrollBars.Vertical; // fill columns always fit the width; long names end in "..." with a tooltip
         _libraryGrid.CellFormatting += (_, e) =>
         {
-            if (e.RowIndex >= 0 && e.Value is string text && _libraryGrid.Columns[e.ColumnIndex].Tag is false)
+            if (e.RowIndex >= 0 && e.Value is string text && _libraryGrid.Columns[e.ColumnIndex].Tag is false
+                && string.IsNullOrEmpty(_libraryGrid.Rows[e.RowIndex].Cells[e.ColumnIndex].ToolTipText))
                 _libraryGrid.Rows[e.RowIndex].Cells[e.ColumnIndex].ToolTipText = text;
         };
-        // Short text columns show their whole entry ("CartridgeEmulsion", "Excellent"); product names and status share the rest (full text in the tooltip).
-        foreach (string name in new[] { "Type", "Water" })
+        // Short text columns show their whole entry ("CartridgeEmulsion", "Excellent", "Template"); product names take the rest (full text in the tooltip).
+        foreach (string name in new[] { "Type", "Water", "Status" })
             _libraryGrid.Columns[name]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
         EngineeringDialogStyle.FitGridHeaders(_libraryGrid);
         foreach (DataGridViewColumn column in _libraryGrid.Columns)
             if (column.Tag is true)
             {
+                column.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells; // numbers and their header, no more
                 column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
                 column.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
             }
@@ -205,8 +229,10 @@ public sealed class ExplosiveProductDialog : Form
             int row = _libraryGrid.Rows.Add(p.ToString(), ModelTreePanel.Words(p.ExplosiveType.ToString()),
                 p.Density.ToString("N0", CultureInfo.InvariantCulture), p.CartridgeDiameter.ToString("0.##", CultureInfo.InvariantCulture),
                 p.VOD.ToString("N0", CultureInfo.InvariantCulture), p.RWS.ToString("0.#", CultureInfo.InvariantCulture),
-                p.WaterResistance.ToString(), ProductStatus.Label(p.VerificationStatus));
+                p.WaterResistance.ToString(), StatusWord(p.VerificationStatus));
             DataGridViewRow gridRow = _libraryGrid.Rows[row];
+            gridRow.Cells["Status"].ToolTipText = ProductStatus.Label(p.VerificationStatus);
+            gridRow.Cells["Product"].ToolTipText = p.ToString();
             gridRow.Tag = p;
             if (p.VerificationStatus == VerificationStatus.TemplateUnverified) gridRow.Cells["Status"].Style.ForeColor = UiPalette.Stale;
             else if (p.VerificationStatus == VerificationStatus.Retired) gridRow.Cells["Status"].Style.ForeColor = Color.FromArgb(179, 38, 30);
@@ -228,6 +254,14 @@ public sealed class ExplosiveProductDialog : Form
         .FirstOrDefault();
 
     /// <summary>Derived values with the same calculation as the Derived tab: linear charge and energy per metre of a full column.</summary>
+    /// <summary>UI-68: one or two words for the Status column (mockup); the full label is the cell's tooltip.</summary>
+    private static string StatusWord(VerificationStatus status) => status switch
+    {
+        VerificationStatus.TemplateUnverified => "Template",
+        VerificationStatus.Retired => "Retired",
+        _ => ProductStatus.Label(status)
+    };
+
     private static (double KgPerM, double EnergyPerM) Derive(ExplosiveProduct p)
     {
         double diameterM = p.CartridgeDiameter / 1000.0;
@@ -437,6 +471,8 @@ public sealed class ExplosiveProductDialog : Form
         ComboBox combo = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         combo.Items.AddRange(Enum.GetNames<T>());
         combo.SelectedItem = value.ToString();
+        // UI-69: enum names shown as words ("NonElectric" -> "Non electric"); the item stays the enum name.
+        combo.Format += (_, e) => { if (e.ListItem is string name) e.Value = ModelTreePanel.Words(name); };
         _fields[key] = combo;
         return combo;
     }

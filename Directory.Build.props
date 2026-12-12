@@ -5,6 +5,16 @@
     <DisableWorkloadResolver>true</DisableWorkloadResolver>
     <DotNetCliToolReferenceRestore>false</DotNetCliToolReferenceRestore>
   </PropertyGroup>
+  <!-- INF-19: build-quality baseline (docs/ENGINEERING_STANDARDS.md 3.2). Every project builds warning-free;
+       a new warning fails the build. Deterministic output; CI builds also map source paths. -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
   <!-- INF-26: one version for every assembly. Scheme (OD-25): 0.9.0-beta.N, then 1.0.0.
        The SDK adds the git commit; BuildId is the vNNN of the dist folder, set by scripts/release.ps1. -->
   <PropertyGroup>

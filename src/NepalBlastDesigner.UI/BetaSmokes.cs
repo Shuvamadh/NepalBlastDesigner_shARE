@@ -140,7 +140,7 @@ internal static partial class BetaSmokes
         using SimulationViewControl form = new();
         form.LoadDesign(design);
         Require(form.Sequence is not null, "the firing sequence was not built.");
-        Require(form.Sequence.Events.Count >= 2, "the firing sequence has fewer than two events.");
+        Require(form.Sequence!.Events.Count >= 2, "the firing sequence has fewer than two events.");
         Require(Math.Abs(form.Sequence.TotalChargeKg - design.Pattern.Holes.Where(h => !h.IsEmpty && h.ChargeKg > 0).Sum(h => h.ChargeKg)) < 1e-9, "sequence charge differs from the holes' charge.");
         form.SetFiringTime(form.EndMs / 2);
         using Bitmap bmp = form.Render(new Size(640, 480));

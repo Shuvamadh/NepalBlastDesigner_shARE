@@ -216,12 +216,14 @@ internal static class IconFactory
 
     private sealed record IconShape(GraphicsPath Path, string Role, bool Fill, bool Knockout, bool Closed);
 
+    private static readonly JsonSerializerOptions ShapeJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
     private static IReadOnlyDictionary<IconId, IconShape[]> LoadShapes()
     {
         Assembly assembly = typeof(IconFactory).Assembly;
         using Stream stream = assembly.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException($"Embedded resource '{ResourceName}' is missing from the UI assembly.");
-        Dictionary<string, List<RawPath>> raw = JsonSerializer.Deserialize<Dictionary<string, List<RawPath>>>(stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+        Dictionary<string, List<RawPath>> raw = JsonSerializer.Deserialize<Dictionary<string, List<RawPath>>>(stream, ShapeJsonOptions)
             ?? throw new InvalidOperationException("icons.json is empty.");
 
         Dictionary<IconId, IconShape[]> result = [];

@@ -362,7 +362,8 @@ internal sealed class RibbonShellControl : UserControl
         // the ribbon, the same on every tab (UI-31 kept Compute reachable from every tab in the quick-access row).
         Panel commandRow = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = UiPalette.Panel };
         commandRow.Controls.Add(_groupStrip);
-        commandRow.Controls.Add(BuildComputePanel());
+        commandRow.Controls.Add(_computePanel = BuildComputePanel());
+        commandRow.SizeChanged += (_, _) => FitComputePanel();
         layout.Controls.Add(commandRow, 0, 2);
 
         RenderTabs();
@@ -382,7 +383,7 @@ internal sealed class RibbonShellControl : UserControl
     /// <summary>The Compute button at the right end of the ribbon (the same control on every tab).</summary>
     public Button ComputeButton { get; private set; } = null!;
 
-    private Control BuildComputePanel()
+    private TableLayoutPanel BuildComputePanel()
     {
         int width = ScaleForSystemDpi(330);
         TableLayoutPanel panel = new()
@@ -556,6 +557,24 @@ internal sealed class RibbonShellControl : UserControl
 
         ApplyCommandState();
         _groupStrip.ResumeLayout();
+        FitComputePanel();
+    }
+
+    private TableLayoutPanel? _computePanel;
+
+    /// <summary>UI-20: when a tab's commands do not fit beside the Compute area (Output at 1366 x 768 showed two scroll
+    /// bars), the method / state text gives way first and only the Compute button stays; it is also in its tooltip.</summary>
+    private void FitComputePanel()
+    {
+        if (_computePanel?.Parent is not { } row || row.Width <= 0) return;
+        int full = ScaleForSystemDpi(330), compact = ScaleForSystemDpi(96) + _computePanel.Padding.Horizontal;
+        int content = _groupStrip.Padding.Horizontal + _groupStrip.Controls.Cast<Control>().Sum(c => c.Width + c.Margin.Horizontal);
+        bool fits = content <= row.Width - full;
+        int width = fits ? full : compact;
+        if (_computePanel.Width == width) return;
+        _computePanel.Width = width;
+        _summary.Visible = fits;
+        _computePanel.ColumnStyles[0].Width = fits ? 100 : 0;
     }
 
     private Control CreateGroup(RibbonGroupSpec group)

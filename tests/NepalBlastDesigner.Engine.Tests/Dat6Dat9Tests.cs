@@ -183,7 +183,7 @@ internal static class Dat6Dat9Tests
         saved.DetonatorSeriesSnapshot = [.. saved.DetonatorSeriesSnapshot.Where(s => s != ms), ms with { Steps = ms.Steps.Select(st => st with { NominalMs = st.NominalMs + 1000 }).ToList() }];
         DetonatorDelayStepCheck(saved, ms);
         Check.That(LibraryDrift.Notes(saved, SeedData.Explosives()).Any(n => n.Contains("Detonator series") && n.Contains("saved times")), "A changed series produces a note.");
-        Check.That(LibraryDrift.Notes(design.Input, SeedData.Explosives()).Count(n => n.Contains("Detonator series")) == 0, "An unchanged series produces no note.");
+        Check.That(LibraryDrift.Notes(design.Input, SeedData.Explosives()).Any(n => n.Contains("Detonator series")) == false, "An unchanged series produces no note.");
         // Changing the selected series drops the copy of the old one and takes the new one from the library.
         saved.MsDetonatorSeriesId = DetonatorSeriesCatalog.GenericMsId;
         DetonatorSeriesCatalog.Pin(saved);

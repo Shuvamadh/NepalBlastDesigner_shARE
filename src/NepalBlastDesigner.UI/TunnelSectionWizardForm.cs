@@ -138,7 +138,11 @@ public sealed class TunnelSectionWizardForm : Form
         buttons.Controls.Add(ok);   // primary button on the right, as in every dialog
         buttons.Controls.Add(cancel);
         footer.Controls.Add(buttons, 1, 0);
-        root.Controls.Add(footer, 0, 2);
+        // UI-67: footer docked to the form (not a row of root) so the dialog shell wraps it and puts the Checks pane above it.
+        footer.Dock = DockStyle.Bottom;
+        footer.Height = 44;
+        root.RowStyles[2].Height = 0;
+        Controls.Add(footer);
 
         AcceptButton = ok;
         CancelButton = cancel;
@@ -146,7 +150,8 @@ public sealed class TunnelSectionWizardForm : Form
         DpiChanged += (_, _) => BeginInvoke(LayoutSizes);
         noteBox.SizeChanged += (_, _) => LayoutSizes();
         EngineeringDialogStyle.Apply(this, "Define tunnel section",
-            "Choose a standard section and edit dimensions in metres. Coordinates are local to the face insertion point (0,0); project-grid coordinates remain separate.", ok);
+            "Choose a standard section and edit dimensions in metres. Coordinates are local to the face insertion point (0,0); project-grid coordinates remain separate.", ok, withChecks: true);
+        UpdateChecks();
     }
 
     private static Label DerivedCell() => new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
@@ -249,12 +254,18 @@ public sealed class TunnelSectionWizardForm : Form
     {
         if (_inputsColumn is null) return;
         int oneLine = Font.Height + Px(10);
-        int wanted = oneLine;
+        // UI-67: the Checks pane reports a valid section; the strip only shows errors.
+        _validation.Visible = _validationIsError;
+        int wanted = 0;
         if (_validationIsError)
         {
             int width = Math.Max(Px(200), _inputsColumn.ClientSize.Width - _validation.Padding.Horizontal - Px(8));
             Size measured = TextRenderer.MeasureText(_validation.Text, _validation.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             wanted = Math.Max(oneLine, measured.Height + Px(10));
+        }
+        else
+        {
+            _validation.Text = "";
         }
         _inputsColumn.RowStyles[2].SizeType = SizeType.Absolute;
         _inputsColumn.RowStyles[2].Height = wanted;
@@ -478,6 +489,7 @@ public sealed class TunnelSectionWizardForm : Form
             SetValidation("Invalid parameter combination: " + string.Join(" ", validationMessages));
             _preview.LoadSection(null, 0, null, null, 0);
             _derivedArea.Text = _derivedPerimeter.Text = _derivedVolume.Text = "-";
+            UpdateChecks(validationMessages);
             return;
         }
 
@@ -493,6 +505,31 @@ public sealed class TunnelSectionWizardForm : Form
         double? wallBottom = profile.Parameters.TryGetValue("InvertCornerY", out double iy) ? iy : null;
         _preview.LoadSection(profile.SampledBoundary.Select(p => new PointF((float)p.X, (float)p.Y)).ToList(), crown, spring, wallBottom, Result.OverbreakAllowance);
         if (_shapeButtons.TryGetValue(_selectedName, out Button? thumb)) thumb.Image = RenderShapeThumbnail(_selected, _thumbSize);
+        UpdateChecks();
+    }
+
+    /// <summary>UI-67: the Checks pane lists whether the section closes and how the advance compares with the drilling limit (mockup "Section and Geometry").</summary>
+    private void UpdateChecks(IReadOnlyList<string>? errors = null)
+    {
+        List<DialogCheck> checks = [];
+        if (errors is { Count: > 0 })
+        {
+            checks.AddRange(errors.Select(e => new DialogCheck(DialogCheckLevel.Error, null, e)));
+        }
+        else
+        {
+            (double area, double perimeter) = SectionMetrics(_selected);
+            checks.Add(new(DialogCheckLevel.Ok, null, $"Section closes; area {area:0.##} m\u00B2, perimeter {perimeter:0.##} m."));
+            double advance = (double)_advance.Value;
+            if (Result.MaxPracticalDepth > 0)
+            {
+                double share = advance / Result.MaxPracticalDepth;
+                checks.Add(new(share > 1.0 ? DialogCheckLevel.Warning : DialogCheckLevel.Info, null,
+                    $"Advance {advance:0.##} m is {share:P0} of the maximum practical depth {Result.MaxPracticalDepth:0.##} m" +
+                    (share > 1.0 ? "; the drilling dialog will limit it." : ".")));
+            }
+        }
+        EngineeringDialogStyle.SetChecks(this, checks);
     }
 
     private void ApplyFlatInvertState()

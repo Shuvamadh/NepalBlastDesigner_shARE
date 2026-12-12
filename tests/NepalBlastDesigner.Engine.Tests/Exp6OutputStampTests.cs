@@ -170,7 +170,7 @@ internal static class Exp6OutputStampTests
         string text = PdfText(pdf), raw = Encoding.Latin1.GetString(pdf);
         foreach (BlastHole hole in design.Pattern.Holes)
             Check.That(text.Contains($" {hole.HoleId} ", StringComparison.Ordinal), $"The PDF report lost hole {hole.HoleId}.");
-        int pages = Regex.Matches(raw, "/Type /Page ").Count;
+        int pages = Regex.Count(raw, "/Type /Page ");
         Check.That(pages > 1 && raw.Contains($"/Count {pages} ", StringComparison.Ordinal), $"Expected several pages, got {pages}.");
         foreach (Match m in Regex.Matches(raw, @"^(\d{10}) 00000 n ", RegexOptions.Multiline))
             Check.That(Regex.IsMatch(raw.AsSpan(int.Parse(m.Groups[1].Value), 12), @"^\d+ 0 obj"), "A cross-reference offset does not point to an object.");

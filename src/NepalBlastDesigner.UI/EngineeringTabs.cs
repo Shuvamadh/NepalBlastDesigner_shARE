@@ -18,6 +18,31 @@ internal static class EngineeringTabs
         tabs.DrawItem += DrawTab;
     }
 
+    /// <summary>UI-20: tightens the tab padding (12 down to 3 px a side) while the strip is wider than the room it has,
+    /// so the last tab is not hidden under a control on the tab row (the tables' "Pop out"). <paramref name="reserved"/>
+    /// returns the width kept free on the right.</summary>
+    public static void FitToWidth(TabControl tabs, Func<int> reserved)
+    {
+        int applied = -1;
+        bool busy = false;
+        void Fit()
+        {
+            if (busy || tabs.TabCount == 0 || tabs.Width <= 0) return;
+            int room = tabs.Width - reserved() - 4;
+            int textWidth = 0;
+            foreach (TabPage page in tabs.TabPages)
+                textWidth += TextRenderer.MeasureText(page.Text, TabFont).Width;
+            int perSide = Math.Clamp((room - textWidth) / (2 * tabs.TabCount), 3, 12);
+            if (perSide == applied) return;
+            applied = perSide;
+            busy = true;
+            // Changing Padding re-creates the tab control's handle, so never from inside handle creation.
+            try { tabs.Padding = new Point(perSide, tabs.Padding.Y); }
+            finally { busy = false; }
+        }
+        tabs.SizeChanged += (_, _) => { if (tabs.IsHandleCreated) tabs.BeginInvoke(Fit); };
+    }
+
     private static void DrawTab(object? sender, DrawItemEventArgs e)
     {
         if (sender is not TabControl tabs || e.Index < 0 || e.Index >= tabs.TabCount) return;

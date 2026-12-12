@@ -58,7 +58,7 @@ internal static class Exp13CalcNoteTests
             }
             Check.That(bw!.AsSpan().SequenceEqual(CalcNotePdfRenderer.Render(doc)), $"{name}: the default theme is theme_bw (TUNDRA charts spec)");
             // text runs: /F1../F6 are the WinAnsi text fonts, /F7 is Symbol (its bytes are glyph codes, not characters)
-            string content = System.Text.Encoding.Latin1.GetString(first);
+            string content = System.Text.Encoding.Latin1.GetString(first!);
             int lost = 0;
             foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(content, @"/F([1-7]) [\d.]+ Tf [^(]*\(((?:\\.|[^\\)])*)\) Tj"))
                 if (m.Groups[1].Value != "7" && m.Groups[2].Value.Contains('?')) lost++;
@@ -192,7 +192,7 @@ internal static class Exp13CalcNoteTests
             Check.That(AllBlocks(doc).OfType<CalcTable>().Any(t => t.Caption.StartsWith("Zare & Bruland (2006) Table 2", StringComparison.Ordinal)), $"{name}: Table 3.2/3.3 reproduction");
             CalcSection cut = doc.Sections.First(s => s.Title.StartsWith("Cut design", StringComparison.Ordinal));
             Check.That(Flatten(cut.Blocks).Contains(f37), $"{name}: Fig. 3.7 is inline in the cut design section");
-            Check.That(AllBlocks(doc).OfType<CalcFacePlot>().Count() >= 1, $"{name}: face plot present");
+            Check.That(AllBlocks(doc).OfType<CalcFacePlot>().Any(), $"{name}: face plot present");
         }
         if (vcut && name == "Swedish default")
         {

@@ -31,11 +31,8 @@ public sealed class GeologyModelDialog : Form
         MaximizeBox = false;
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildGeneralTab());
-        tabs.TabPages.Add(BuildStrengthTab());
-        tabs.TabPages.Add(BuildClassificationTab());
-        tabs.TabPages.Add(BuildDiscontinuityTab());
-        tabs.TabPages.Add(BuildDerivedTab());
+        _pages = [BuildGeneralTab(), BuildStrengthTab(), BuildClassificationTab(), BuildDiscontinuityTab(), BuildDerivedTab()];
+        tabs.TabPages.AddRange(_pages);
 
         Button ok = new() { Text = "Apply", Width = 96 };
         Button cancel = new() { Text = "Cancel", Width = 90, DialogResult = DialogResult.Cancel };
@@ -51,6 +48,35 @@ public sealed class GeologyModelDialog : Form
         EngineeringDialogStyle.Apply(this, "Rock properties",
             "Record the site lithology, strength and discontinuities. The Resolved Basis tab explains which values affect blastability, pull and perimeter-risk checks.", ok);
         UpdateDerived();
+        UpdateNavSummaries();
+        tabs.SelectedIndexChanged += (_, _) => UpdateNavSummaries();
+        foreach (Control field in _fields.Values)
+        {
+            if (field is ComboBox combo) combo.SelectedIndexChanged += (_, _) => UpdateNavSummaries();
+            else if (field is TextBox box) box.Leave += (_, _) => UpdateNavSummaries();
+        }
+    }
+
+    private TabPage[] _pages = [];
+
+    /// <summary>UI-67: tick and one-line summary per page in the navigation list (mockup "Rock Mass").</summary>
+    private void UpdateNavSummaries()
+    {
+        if (_pages.Length < 5) return;
+        DesignInput r;
+        try { r = Read(); }
+        catch (FormatException) { return; }
+        EngineeringDialogStyle.SetPageStatus(_pages[0], PageStatus.Ok, ModelTreePanel.Words(r.RockType.ToString()));
+        EngineeringDialogStyle.SetPageStatus(_pages[1], r.UCS > 0 ? PageStatus.Ok : PageStatus.Todo,
+            r.UCS > 0 ? $"UCS {r.UCS:0.#}" : "UCS not set");
+        int cls = BlastabilityMapper.ResolveRockClass(r);
+        EngineeringDialogStyle.SetPageStatus(_pages[2], cls > 0 ? PageStatus.Ok : PageStatus.Todo,
+            r.QValue > 0 ? $"Q {r.QValue:0.##}" : r.RMR > 0 ? $"RMR {r.RMR:0}" : "not logged");
+        bool structure = !double.IsNaN(r.DominantDipDirectionDeg) && !double.IsNaN(r.DominantDipAngleDeg);
+        EngineeringDialogStyle.SetPageStatus(_pages[3], structure ? PageStatus.Ok : PageStatus.Warning,
+            structure ? $"{r.DominantDipDirectionDeg:0}/{r.DominantDipAngleDeg:0}" : "DD/DA blank");
+        EngineeringDialogStyle.SetPageStatus(_pages[4], cls > 0 ? PageStatus.Ok : PageStatus.Todo,
+            cls > 0 ? $"Class {ModelTreePanel.Roman(cls)}" : "not resolved");
     }
 
     private TabPage BuildGeneralTab()
@@ -205,6 +231,7 @@ public sealed class GeologyModelDialog : Form
             Result.SprClass = dialog.Result.SprClass;
             RefreshClassificationInfo();
             UpdateDerived();
+            UpdateNavSummaries();
         };
         panel.Controls.Add(info);
         panel.Controls.Add(link);
@@ -256,7 +283,7 @@ public sealed class GeologyModelDialog : Form
         Panel panel = new() { Dock = DockStyle.Fill };
         panel.Controls.Add(_derived);
         panel.Controls.Add(refresh);
-        return Page("Resolved Basis", panel);
+        return Page("Resolved basis", panel);
     }
 
     private void UpdateDerived()

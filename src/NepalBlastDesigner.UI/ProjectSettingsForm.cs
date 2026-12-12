@@ -474,7 +474,7 @@ public sealed class ProjectSettingsForm : Form
         }
         else
         {
-            combo.DataSource = Enum.GetValues(typeof(T));
+            combo.DataSource = Enum.GetValues<T>();
         }
         combo.SelectedItem = value;
         _fields[key] = combo;

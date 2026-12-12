@@ -65,7 +65,7 @@ public sealed class ChargingModelDialog : Form
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
         tabs.TabPages.Add(_zonePage = BuildZoneTab());
-        tabs.TabPages.Add(BuildGeneralTab());
+        tabs.TabPages.Add(_basisPage = BuildGeneralTab());
         tabs.TabPages.Add(_multiplierPage = BuildGroupMultipliersTab());
         tabs.TabPages.Add(_productsPage = BuildZoneProductsTab());
         tabs.TabPages.Add(_previewPage = BuildPreviewTab());
@@ -89,7 +89,7 @@ public sealed class ChargingModelDialog : Form
         tabs.SelectedIndexChanged += (_, _) => UpdateNavSummaries();
     }
 
-    private readonly TabPage _zonePage, _multiplierPage, _productsPage, _previewPage;
+    private readonly TabPage _zonePage, _basisPage, _multiplierPage, _productsPage, _previewPage;
 
     /// <summary>Mockup: each page in the left list shows a tick and a one-line summary of what it holds.</summary>
     private void UpdateNavSummaries()
@@ -106,8 +106,15 @@ public sealed class ChargingModelDialog : Form
         EngineeringDialogStyle.SetPageStatus(_multiplierPage, PageStatus.Ok, adjusted == 0 ? "all 1.00" : $"{adjusted} adjusted");
         int zoneProducts = _zoneCombos.Values.Count(c => c.Product.SelectedIndex > 0);
         EngineeringDialogStyle.SetPageStatus(_productsPage, PageStatus.Ok, zoneProducts == 0 ? "main only" : $"{zoneProducts} set");
+        // UI-68: the basis page shows the cartridge against the hole, the preview page what it needs.
+        double cartridge = Num("CartridgeDiameter", Result.ExplosiveSnapshot.CartridgeDiameter);
+        bool fits = cartridge > 0 && Result.HoleDiameter > 0 && cartridge < Result.HoleDiameter;
+        EngineeringDialogStyle.SetPageStatus(_basisPage, fits ? PageStatus.Ok : PageStatus.Warning,
+            fits ? $"Ø {cartridge:0.#} in Ø {Result.HoleDiameter:0.#}" : $"Ø {cartridge:0.#} vs hole Ø {Result.HoleDiameter:0.#}");
         if (_design is not null)
             EngineeringDialogStyle.SetPageStatus(_previewPage, PageStatus.None, $"{_design.TotalExplosiveKg:0.0} kg");
+        else
+            EngineeringDialogStyle.SetPageStatus(_previewPage, PageStatus.Todo, "compute first");
     }
 
     private TabPage BuildZoneTab()
@@ -301,7 +308,7 @@ public sealed class ChargingModelDialog : Form
         Add(table, "Cartridge diameter, mm", NumberField("CartridgeDiameter", Result.ExplosiveSnapshot.CartridgeDiameter));
         Add(table, "Coupling ratio (derived)", InfoBox(CouplingRatioText(Result)));
         Add(table, "Advance, m (set in Drilling & Cut)", InfoBox(Result.Advance.ToString("0.##", CultureInfo.InvariantCulture)));
-        return Page("Charge Basis", table);
+        return Page("Charge basis", table);
     }
 
     private TabPage BuildGroupMultipliersTab()
@@ -312,7 +319,7 @@ public sealed class ChargingModelDialog : Form
         Add(table, "Contour charge multiplier", NumberField("ContourChargeMultiplier", Result.ContourChargeMultiplier));
         Add(table, "Lifter charge multiplier", NumberField("LifterChargeMultiplier", Result.LifterChargeMultiplier));
         Add(table, "Engineering note", InfoBox("Multipliers are transparent project/design factors. Keep defaults at 1.00 unless an engineer approves a geology, perimeter-control, or field-calibration adjustment.", multiline: true));
-        return Page("Group Multipliers", table);
+        return Page("Group multipliers", table);
     }
 
     private TabPage BuildZoneProductsTab()

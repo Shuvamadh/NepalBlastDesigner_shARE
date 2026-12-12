@@ -72,7 +72,8 @@ internal sealed class ExportDeliverablesDialog : Form
         Refresh_();
 
         EngineeringDialogStyle.Apply(this, "Export deliverables",
-            "Choose what to issue. File names follow the project naming; the pre-flight checks run before anything is written.", _export);
+            "Choose what to issue. File names follow the project naming; the pre-flight checks run before anything is written.", _export, withChecks: true);
+        Refresh_();
     }
 
     private static List<Deliverable> BuildItems(ExportDeliverablesContext c)
@@ -169,13 +170,17 @@ internal sealed class ExportDeliverablesDialog : Form
         resultHost.Controls.Add(_result, 0, 1);
         root.Controls.Add(resultHost, 0, 6);
 
-        FlowLayoutPanel buttons = new() { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
+        // UI-69: the buttons are a footer docked to the form (was row 7 of root), so the dialog shell puts the Checks pane
+        // above them, as in the other dialogs and the mockup.
+        FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
         buttons.Controls.Add(_export);
         buttons.Controls.Add(_close);
         buttons.Controls.Add(_openFolder);
         _draftOk.Margin = new Padding(0, 6, 12, 0);
         buttons.Controls.Add(_draftOk);
-        root.Controls.Add(buttons, 0, 7);
+        root.RowStyles[7].SizeType = SizeType.Absolute;
+        root.RowStyles[7].Height = 0;
+        Controls.Add(buttons);
 
         _draftOk.CheckedChanged += (_, _) => Refresh_();
         _export.Click += (_, _) => RunExport();
@@ -286,6 +291,7 @@ internal sealed class ExportDeliverablesDialog : Form
         { checks.Add(("File names", Level.Fail, "Two deliverables would write the same file")); blocked = true; }
 
         ShowChecks(checks);
+        ShowDesignChecks(design, blocked);
 
         int n = planned.Count;
         bool printOnly = n == 0 && ticked.Any(t => t.Id == ExportDeliverableId.Print);
@@ -328,6 +334,27 @@ internal sealed class ExportDeliverablesDialog : Form
             int row = _preflight.Rows.Add(check, glyph + "  " + text);
             _preflight.Rows[row].Cells["Result"].Style.ForeColor = color;
         }
+    }
+
+    /// <summary>UI-69: the Checks pane names what goes onto the sheets with the design: the stamp and each warning by its
+    /// code, as in the mockup. The pre-flight grid above stays the gate; this list is what a reader of the sheet will see.</summary>
+    private void ShowDesignChecks(BlastDesign? design, bool blocked)
+    {
+        List<DialogCheck> lines = [];
+        if (design is null) lines.Add(new(DialogCheckLevel.Error, null, "No design yet. Compute a design first."));
+        else
+        {
+            if (_ctx.DesignStale) lines.Add(new(DialogCheckLevel.Error, null, "Inputs changed after the last Compute. Exports are blocked until you compute again."));
+            string stamp = DesignApproval.Stamp(design);
+            if (stamp.Length > 0) lines.Add(new(DialogCheckLevel.Warning, null, $"Every sheet carries the {stamp} stamp. Approve in Output > Approval."));
+            foreach (DesignWarning w in design.Warnings.Where(w => w.Severity != WarningSeverity.Info)
+                         .OrderBy(w => w.Severity == WarningSeverity.Error ? 0 : 1).Take(6))
+                lines.Add(new(w.Severity == WarningSeverity.Error ? DialogCheckLevel.Error : DialogCheckLevel.Warning, w.Code, w.Message));
+            int more = design.Warnings.Count(w => w.Severity != WarningSeverity.Info) - 6;
+            if (more > 0) lines.Add(new(DialogCheckLevel.Info, null, $"{more} more in the Warnings panel."));
+        }
+        if (!blocked && lines.Count == 0) lines.Add(new(DialogCheckLevel.Ok, null, "Ready to export."));
+        EngineeringDialogStyle.SetChecks(this, lines);
     }
 
     private void RunExport()

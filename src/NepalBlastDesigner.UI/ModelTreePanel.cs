@@ -200,7 +200,7 @@ internal sealed class ModelTreePanel : UserControl
         return spaced.Length > 1 ? spaced[0] + spaced[1..].ToLowerInvariant() : spaced;
     }
 
-    private static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", 6 => "VI", _ => n.ToString() };
+    internal static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", 6 => "VI", _ => n.ToString() };
 
     private TreeNode Add(TreeNode? parent, NodeInfo info, ref int count)
     {

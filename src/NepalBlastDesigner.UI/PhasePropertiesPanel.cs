@@ -555,7 +555,7 @@ internal sealed class PhasePropertiesPanel : UserControl
 
         AddSimulationEditor(input);
 
-        VibrationLimitEntry? entry = VibrationLimitCatalog.Entries.FirstOrDefault();
+        VibrationLimitEntry? entry = VibrationLimitCatalog.Entries.Count > 0 ? VibrationLimitCatalog.Entries[0] : null;
         AddRows("PPV Preset", [
             ("Structure", entry?.StructureType ?? "User defined"),
             ("Distance range", entry?.DistanceRange ?? "-"),

@@ -129,7 +129,7 @@ public sealed class ProjectSettings
     public string ReportLanguage { get; set; } = "English";
     public bool EnableLocalLearning { get; set; } = true;
     public int MinimumCalibrationRounds { get; set; } = 5;
-    public bool AllowAnonymizedExport { get; set; } = false;
+    public bool AllowAnonymizedExport { get; set; }
     public string Notes { get; set; } = "";
 }
 

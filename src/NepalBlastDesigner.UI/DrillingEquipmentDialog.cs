@@ -91,7 +91,7 @@ public sealed class DrillingEquipmentDialog : Form
         Add(table, "Angular deviation, m/m", NumberField("AngularDeviationMPerM", Result.AngularDeviationMPerM));
         Add(table, "Lookout angle, deg", NumberField("LookoutAngle", Result.LookoutAngle));
         Add(table, "Overbreak allowance, m", NumberField("OverbreakAllowance", Result.OverbreakAllowance));
-        return Page("Accuracy / Lookout", table);
+        return Page("Accuracy and lookout", table);
     }
 
     private TabPage BuildCutGeometryTab()
@@ -105,7 +105,7 @@ public sealed class DrillingEquipmentDialog : Form
         Add(table, "Contour charging guidance", InfoBox("Auto (default) = SmoothBlasting on every design path. DoedPractice = DoED roof rule (bottom + 0.36 column, heaviest). SmoothBlasting = light decoupled full-column string charge, q = 90*d^2 (Persson/Holmberg/Lee) - closest to FR-02 practice (~0.5 kg per perimeter hole). Nepal25mmPractice = 25 mm cartridge contour (~0.35-0.40 kg/m).", multiline: true));
         Add(table, "V-cut style guidance", InfoBox("Auto = Nepal field V below 25 m2 (close collars ~0.70 m apart, holes ~85 deg to the face, full round depth; two stages on faces 4.2 m wide or more, as in FR-02), textbook wide V (apex 60-90 deg, advance <= half the width) above. NepalField / WideApex force one style.", multiline: true));
         Add(table, "Equipment guidance", InfoBox("Use lower advance and inclined cut checks for jackhammer drilling; parallel-hole burn cuts are more sensitive to hole deviation and empty-hole diameter.", multiline: true));
-        return Page("Cut Geometry", table);
+        return Page("Cut geometry", table);
     }
 
     private TabPage BuildDerivedTab()
@@ -121,7 +121,7 @@ public sealed class DrillingEquipmentDialog : Form
             $"Hole deviation estimate: {(preview.CollaringErrorM + preview.AngularDeviationMPerM * preview.Advance):F3} m{Environment.NewLine}{Environment.NewLine}" +
             "Warnings:" + Environment.NewLine +
             string.Join(Environment.NewLine, limit.Warnings.Select(w => $"{w.Code}: {w.Message}"));
-        return Page("Derived Checks", box);
+        return Page("Derived checks", box);
     }
 
     private ComboBox RigField()
@@ -247,6 +247,7 @@ public sealed class DrillingEquipmentDialog : Form
         {
             combo.Items.AddRange(Enum.GetNames<T>());
             combo.SelectedItem = value.ToString();
+            combo.Format += (_, e) => { if (e.ListItem is string name) e.Value = ModelTreePanel.Words(name); }; // UI-69
         }
         _fields[key] = combo;
         return combo;

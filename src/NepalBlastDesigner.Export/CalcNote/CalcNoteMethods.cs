@@ -429,7 +429,7 @@ public static partial class CalcNoteBuilder
         if (c.T.Get("V-cut style") is { } style)
         {
             string name = Regex.Match(style.Formula, @"^(\w+)").Groups[1].Value;
-            string why = Regex.Match(style.Formula, @"\(input (\w+), face ([\d.]+) m2\)").Success ? $"input {Words(inp.VCutStyle.ToString()).ToLowerInvariant()}, face {Sig(c.A, 3)} m²" : "";
+            string why = Regex.IsMatch(style.Formula, @"\(input (\w+), face ([\d.]+) m2\)") ? $"input {Words(inp.VCutStyle.ToString()).ToLowerInvariant()}, face {Sig(c.A, 3)} m²" : "";
             b.Add(St("V-cut style", "\\text{style}", "", why.Length > 0 ? $"\\text{{{Txt(why)}}}" : "", Words(name), "", Holm82,
                 "Apex ≥ 60°, advance ≤ W/2."));
         }

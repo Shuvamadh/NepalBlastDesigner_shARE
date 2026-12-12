@@ -13,9 +13,10 @@ internal sealed class ApplicationOptionsDialog : Form
     public ApplicationOptionsDialog(CanvasDisplayOptions current, int autosaveMinutes)
     {
         Text = "Application options";
-        Width = 620;
-        Height = 520;
-        MinimumSize = new Size(560, 470);
+        // UI-69: content-sized (was 620 x 520, which the extra AutoScaleDimensions below Apply scaled a second time).
+        Width = 600;
+        Height = 440;
+        MinimumSize = new Size(540, 400);
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Segoe UI", 9f);
 
@@ -29,8 +30,10 @@ internal sealed class ApplicationOptionsDialog : Form
         _autosave.Value = Math.Clamp(autosaveMinutes, 1, 60);
 
         TabControl tabs = new() { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(new TabPage("Display") { Controls = { DisplayPanel() } });
-        tabs.TabPages.Add(new TabPage("Autosave") { Controls = { AutosavePanel() } });
+        tabs.TabPages.Add(_displayPage);
+        tabs.TabPages.Add(_autosavePage);
+        _displayPage.Controls.Add(DisplayPanel());
+        _autosavePage.Controls.Add(AutosavePanel());
 
         FlowLayoutPanel actions = new() { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         Button cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 82 };
@@ -42,8 +45,31 @@ internal sealed class ApplicationOptionsDialog : Form
         AcceptButton = ok;
         CancelButton = cancel;
         EngineeringDialogStyle.Apply(this, "Application options",
-            "Display and recovery preferences for this computer.", ok);
-        AutoScaleDimensions = new SizeF(96F, 96F);
+            "Display and recovery preferences for this computer.", ok, withChecks: true);
+        // UI-69: Apply sets the 96-dpi basis; setting AutoScaleDimensions again after it scaled the dialog twice at 150 %.
+        foreach (CheckBox box in new[] { _ids, _delays, _zones, _grid, _legend, _contours }) box.CheckedChanged += (_, _) => UpdateSummaries();
+        _autosave.ValueChanged += (_, _) => UpdateSummaries();
+        UpdateSummaries();
+    }
+
+    private readonly TabPage _displayPage = new("Display");
+    private readonly TabPage _autosavePage = new("Autosave");
+
+    /// <summary>UI-69: page-list summaries and Checks lines, as in the other engineering dialogs.</summary>
+    private void UpdateSummaries()
+    {
+        int on = new[] { _ids, _delays, _zones, _grid, _legend, _contours }.Count(b => b.Checked);
+        EngineeringDialogStyle.SetPageStatus(_displayPage, PageStatus.Ok, $"{on} of 6 on");
+        int minutes = (int)_autosave.Value;
+        EngineeringDialogStyle.SetPageStatus(_autosavePage, PageStatus.Ok, $"every {minutes} min");
+        List<DialogCheck> checks =
+        [
+            new(DialogCheckLevel.Ok, null, $"A recovery copy is written every {minutes} min while the project has unsaved changes."),
+            new(DialogCheckLevel.Info, null, "These settings change the view and recovery only. The design and the project file are not changed.")
+        ];
+        if (!_ids.Checked && !_delays.Checked)
+            checks.Insert(0, new(DialogCheckLevel.Info, null, "Hole IDs and delay numbers are both hidden on the canvas."));
+        EngineeringDialogStyle.SetChecks(this, checks);
     }
 
     // UI-31: options this dialog does not list (rulers, damage zones, hole bottoms ...) keep their current state.

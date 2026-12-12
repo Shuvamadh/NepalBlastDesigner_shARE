@@ -131,7 +131,9 @@ public static class NtnuReliefAreaCatalog
     /// </summary>
     public static int LargeHoleCount(double necessaryAreaCm2, double largeHoleDiameterMm)
     {
+#pragma warning disable CA1512 // keep the explicit test: ThrowIfNegativeOrZero treats a NaN by its sign bit, "<= 0" lets NaN through as before
         if (largeHoleDiameterMm <= 0) throw new ArgumentOutOfRangeException(nameof(largeHoleDiameterMm));
+#pragma warning restore CA1512
         if (necessaryAreaCm2 <= 0) return 0;
         double single = LargeHoleAreaCm2(largeHoleDiameterMm);
         return (int)Math.Ceiling(necessaryAreaCm2 / single - 1e-9);

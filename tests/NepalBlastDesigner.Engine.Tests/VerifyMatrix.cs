@@ -503,8 +503,10 @@ internal static class VerifyMatrix
         //        it is a Lifter. Catches a lifter row that fails to reach the corner, a corner
         //        owned by some other zone, and two collars crowded onto the corner.
         //   (ii) corner clearance - the nearest Contour hole to each corner lifter is at least
-        //        max(S_lifter, max(0.30 m, 8d)) away: the threshold both engines now apply when
-        //        they drop a wall-contour terminus at the corner.
+        //        max(0.75 S_contour, max(0.30 m, 8d)) away (ENG-46, 2026-12-12; was S_lifter): the
+        //        threshold both engines apply when they drop a wall-contour terminus at the corner -
+        //        and at most 1.5 S_contour away (ENG-46 wall foot: the engines fill a longer gap, so
+        //        the smooth-blasting spacing reaches the corner).
         // (ii) is what makes this sub-check capable of failing at all. (i) alone cannot fail on
         // any current scenario - the pre-fix 3.2x3.0 offender sat ~0.45 m from the corner POINT
         // against a 0.32 m radius, even though it was only 0.364 m from the corner LIFTER - so
@@ -523,7 +525,8 @@ internal static class VerifyMatrix
         var invertBand = section.SampledBoundary.Where(p => p.Y <= secMinY + 0.14 * (secMaxY - secMinY)).ToList();
         double cornerY = secMinY + 0.12;
         double cornerRadius = 0.5 * r.SLifter;
-        double cornerClearance = Math.Max(r.SLifter, minReq);
+        double cornerClearance = Math.Max(0.75 * r.SContour, minReq);
+        double wallFootLimit = 1.5 * r.SContour;
         List<string> cornerNotes = [];
         bool cornerOccupancyOk = true;
         bool cornerClearanceOk = true;
@@ -549,6 +552,11 @@ internal static class VerifyMatrix
                     cornerClearanceOk = false;
                     cornerNotes.Add($"{cornerLifter.HoleId}<->{nearestContour.HoleId} = {cornerGap:F3} m (corner clearance {cornerClearance:F3})");
                 }
+                else if (cornerGap > wallFootLimit + 0.05)
+                {
+                    cornerClearanceOk = false;
+                    cornerNotes.Add($"{cornerLifter.HoleId}<->{nearestContour.HoleId} = {cornerGap:F3} m (wall-foot limit {wallFootLimit:F3})");
+                }
             }
         }
 
@@ -557,7 +565,7 @@ internal static class VerifyMatrix
             $"[approximated: chord distance, not arc length] max contour gap = {maxGap:F3} m (limit {1.25 * r.SContour:F3}); " +
             $"open-invert chord = {openInvertChord:F3} m (excluded from the limit by design - reported so the corner-terminus trade-off stays visible); " +
             $"lifter row spread = {(lifters.Count < 2 ? 0 : lifters.Max(h => h.Y) - lifters.Min(h => h.Y)):F3} m (limit 0.15); " +
-            $"invert corners: {(lifters.Count < 2 || invertBand.Count == 0 ? "not evaluable (no lifter row)" : cornerOccupancyOk && cornerClearanceOk ? $"exactly 1 Lifter within {cornerRadius:F2} m of each, nearest Contour >= {cornerClearance:F2} m" : string.Join("; ", cornerNotes))}");
+            $"invert corners: {(lifters.Count < 2 || invertBand.Count == 0 ? "not evaluable (no lifter row)" : cornerOccupancyOk && cornerClearanceOk ? $"exactly 1 Lifter within {cornerRadius:F2} m of each, nearest Contour {cornerClearance:F2}-{wallFootLimit:F2} m" : string.Join("; ", cornerNotes))}");
 
         if (r.Parallel)
         {

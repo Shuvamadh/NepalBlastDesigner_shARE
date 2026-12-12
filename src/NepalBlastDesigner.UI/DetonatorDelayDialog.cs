@@ -59,7 +59,7 @@ public sealed class DetonatorDelayDialog : Form
         Add(table, "Detonator system", EnumField("DetonatorSystem", Result.DetonatorSystem));
         Add(table, "Maximum charge per delay, kg", NumberField("MaxChargePerDelay", Result.MaxChargePerDelay));
         Add(table, "Cut delay interval, ms", CutIntervalField("CutIntervalMs", Result.CutIntervalMs));
-        Add(table, "Verification note", InfoBox("Manufacturer delay series must be verified from supplier datasheets before final use. Choose the series and your site stock on the Delay Series tab.", multiline: true));
+        Add(table, "Verification note", InfoBox("Manufacturer delay series must be verified from supplier datasheets before final use. Choose the series and your site stock on the Delay series and stock page.", multiline: true));
         return Page("System", table);
     }
 
@@ -81,7 +81,7 @@ public sealed class DetonatorDelayDialog : Form
             "that keeps the DoED gaps (cut 75 ms aim, 60 ms minimum; 100 ms after the cut). If numbers run short, groups of the same zone " +
             "are combined first (W126), then groups share a number (W124, error). An empty number box means every number of the series. " +
             "Series times must match your supplier's box label or datasheet.", multiline: true));
-        return Page("Delay Series / Site Stock", table);
+        return Page("Delay series and stock", table);
     }
 
     private TabPage BuildValidationTab()
@@ -91,7 +91,7 @@ public sealed class DetonatorDelayDialog : Form
         Add(table, "Site PPV constant K", NumberField("PpvSiteConstantK", Result.PpvSiteConstantK));
         Add(table, "PPV attenuation alpha", NumberField("PpvAttenuationAlpha", Result.PpvAttenuationAlpha));
         Add(table, "PPV limit, mm/s", NumberField("PpvLimit", Result.PpvLimit));
-        return Page("Vibration / Charge Per Delay", table);
+        return Page("Vibration", table);
     }
 
     // UI-33: these predictions inputs were read by the engine but had no field anywhere, so the
@@ -105,7 +105,7 @@ public sealed class DetonatorDelayDialog : Form
         Add(table, "Damage model distance exponent b", NumberField("DamagePpvExponentB", Result.DamagePpvExponentB));
         Add(table, "Mucking oversize limit", NumberField("MuckingOversizeLimitM", Result.MuckingOversizeLimitM));
         Add(table, "Note", InfoBox("These values drive the predicted damage zone (Holmberg-Persson) and the fragmentation/oversize prediction. They do not change the hole layout or charges. Set Critical damage PPV to 0 to derive it from the rock tensile strength, P-wave velocity and Young's modulus entered in Rock Properties.", multiline: true));
-        return Page("Damage / Fragmentation", table);
+        return Page("Damage and fragmentation", table);
     }
 
     private TabPage BuildPreviewTab()
@@ -115,7 +115,7 @@ public sealed class DetonatorDelayDialog : Form
         Panel panel = new() { Dock = DockStyle.Fill };
         panel.Controls.Add(_preview);
         panel.Controls.Add(refresh);
-        return Page("Delay Preview", panel);
+        return Page("Delay preview", panel);
     }
 
     private void UpdatePreview()
@@ -284,6 +284,8 @@ public sealed class DetonatorDelayDialog : Form
         ComboBox combo = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         combo.Items.AddRange(Enum.GetNames<T>());
         combo.SelectedItem = value.ToString();
+        // UI-69: enum names shown as words ("NonElectric" -> "Non electric"); the item stays the enum name.
+        combo.Format += (_, e) => { if (e.ListItem is string name) e.Value = ModelTreePanel.Words(name); };
         _fields[key] = combo;
         return combo;
     }

@@ -75,7 +75,7 @@ internal sealed class DialogChecksPane : Panel
         {
             if (value == Collapsed) return;
             _list.Visible = !value;
-            Height = value ? _bar.Height : LogicalToDeviceUnits(_expandedHeight);
+            Height = value ? _bar.Height : ExpandedDeviceHeight();
             _bar.Invalidate();
         }
     }
@@ -90,7 +90,15 @@ internal sealed class DialogChecksPane : Panel
     {
         _list.ItemHeight = Math.Max(_list.Font.Height + 4, LogicalToDeviceUnits(18));
         _list.Invalidate();
+        if (!Collapsed && _rows > 0) Height = ExpandedDeviceHeight();
     }
+
+    private int _rows;
+
+    /// <summary>UI-67: measured from the scaled bar and the real item height, so every row shows at 150 % (the
+    /// logical 18 px row was shorter than a Segoe UI line there and clipped the last row).</summary>
+    private int ExpandedDeviceHeight() =>
+        Math.Max(LogicalToDeviceUnits(_expandedHeight), _bar.Height + Math.Max(1, _rows) * _list.ItemHeight + LogicalToDeviceUnits(6));
 
     public void SetItems(IReadOnlyList<Item> items)
     {
@@ -107,7 +115,8 @@ internal sealed class DialogChecksPane : Panel
         finally { _list.EndUpdate(); }
         // Height follows the content (1 to 4 rows) so a clean dialog does not leave a blank band.
         _expandedHeight = 22 + 18 * Math.Clamp(items.Count, 1, MaxRows) + 4;
-        if (!Collapsed) Height = LogicalToDeviceUnits(_expandedHeight);
+        _rows = Math.Clamp(items.Count, 1, MaxRows);
+        if (!Collapsed) Height = ExpandedDeviceHeight();
         _bar.Invalidate();
     }
 

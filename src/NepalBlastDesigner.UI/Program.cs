@@ -383,7 +383,7 @@ static class Program
                     DelayInterval = 25
                 };
                 using DrillingEquipmentDialog drilling = new(input);
-                using ExplosiveProductDialog explosive = new(input.ExplosiveSnapshot, SeedData.Explosives());
+                using ExplosiveProductDialog explosive = new(input.ExplosiveSnapshot, SeedData.Explosives()) { HoleDiameterMm = input.HoleDiameter };
                 using DetonatorDelayDialog delay = new(input);
                 if (drilling.Width < 620 || explosive.Width < 680 || delay.Width < 600)
                 {
@@ -418,7 +418,7 @@ static class Program
                     ("04_rock_mass_quality", new RockMassQualityDialog(input)),
                     ("05_q_system_logging", new QSystemLoggingDialog(input)),
                     ("06_drilling_and_cut", new DrillingEquipmentDialog(input)),
-                    ("07_explosive", new ExplosiveProductDialog(input.ExplosiveSnapshot, SeedData.Explosives())),
+                    ("07_explosive", new ExplosiveProductDialog(input.ExplosiveSnapshot, SeedData.Explosives()) { HoleDiameterMm = input.HoleDiameter }),
                     ("08_charging_adjustments", new ChargingModelDialog(input)),
                     ("09_initiation", new DetonatorDelayDialog(input)),
                     ("10_orientation", new TunnelOrientationDialog(input)),
@@ -432,6 +432,12 @@ static class Program
                     ("16_field_result", new FieldResultForm(input.Advance, input.Chainage)),
                     ("17_start_from_template", new StartFromTemplateDialog(input)),
                     ("18_staged_excavation", new StagedExcavationDialog(input.ExcavationMethod)),
+                    ("20_export", new ExportDeliverablesDialog(new ExportDeliverablesContext
+                    {
+                        Design = DesignEngine.Calculate(input),
+                        Settings = settings,
+                        FileName = (what, ext) => $"Project_Tunnel_CH_{what}{ext}"
+                    })),
                     ("19_design_workflow", new DesignWorkflowDialog(
                         [
                             new("Project Settings", "Project identity", () => { }, () => DesignWorkflowStepStatus.Complete),
@@ -1946,7 +1952,7 @@ static class Program
                     throw new InvalidOperationException("Model/Layout smoke failed: Compute did not remain on Model with the seven output tabs available (EXP-4 added Drawing Sheet, UI-26 added 3D View, Simulation tab).");
                 }
                 string computedText = string.Join(" | ", FindControls<Label>(basis).Select(l => l.Text));
-                if (!computedText.Contains("Results", StringComparison.OrdinalIgnoreCase) || !computedText.Contains("✓", StringComparison.Ordinal))
+                if (!computedText.Contains("Results", StringComparison.OrdinalIgnoreCase) || !computedText.Contains('✓'))
                 {
                     throw new InvalidOperationException("V4 workflow smoke failed: completed Design Basis and Results group were not shown.");
                 }

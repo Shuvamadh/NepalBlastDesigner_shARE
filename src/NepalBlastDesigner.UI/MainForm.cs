@@ -430,6 +430,7 @@ public sealed partial class MainForm : Form
         status.Items.AddRange([_modelTreeToggle, _ribbonPanelToggle, _tablesPanelToggle, _basisPanelToggle]);
         foreach (ToolStripItem item in status.Items) item.ForeColor = Color.White;
         status.SizeChanged += (_, _) => FitStatusSegments(status);
+        _statusText.TextChanged += (_, _) => FitStatusSegments(status);
         status.Dock = DockStyle.Fill;
         // Row height follows the status font instead of a fixed 22px (clipped text at >100% scaling).
         shell.RowStyles[5].Height = Math.Max(22, status.GetPreferredSize(Size.Empty).Height);
@@ -464,8 +465,12 @@ public sealed partial class MainForm : Form
     /// <summary>Hides the readout segments, least important first, until the toggles and a message stub still fit.</summary>
     private void FitStatusSegments(StatusStrip status)
     {
+        // UI-20: the message keeps the room it needs (up to 360 px) before the readouts; at 1366 x 768 a fixed
+        // 160 px slot cut "Computed. Model ..." after a dozen letters while method and time stayed.
+        int message = Math.Clamp(TextRenderer.MeasureText(_statusText.Text, status.Font).Width + LogicalToDeviceUnits(12),
+            LogicalToDeviceUnits(160), LogicalToDeviceUnits(360));
         int needed = status.Items.OfType<ToolStripButton>().Sum(b => b.GetPreferredSize(Size.Empty).Width + b.Margin.Horizontal)
-            + LogicalToDeviceUnits(160);
+            + message;
         foreach ((ToolStripItem item, ToolStripSeparator? sep) in _statusSegments)
         {
             item.Visible = true;
@@ -1524,6 +1529,7 @@ public sealed partial class MainForm : Form
         split.Panel2.Controls.Add(popOut);
         split.Panel2.Resize += (_, _) => popOut.Location = new Point(Math.Max(0, split.Panel2.ClientSize.Width - popOut.Width - 4), 1);
         popOut.BringToFront();
+        EngineeringTabs.FitToWidth(_bottomTabs, () => popOut.Visible ? popOut.Width + 8 : 0);
         _outputPage.ExportPdfRequested += (_, _) => ExportOutputPagePdf();
         _outputPage.ExportDxfRequested += (_, _) => ExportDxf();
         _outputPage.PrintRequested += (_, _) => PrintRoundSheet();
@@ -2016,7 +2022,7 @@ public sealed partial class MainForm : Form
         return input;
     }
 
-    internal static bool UnattendedMode;
+    internal static bool UnattendedMode { get; set; }
     private bool _closeConfirmed;
     private bool _closePromptOpen;
 
@@ -2763,7 +2769,7 @@ public sealed partial class MainForm : Form
         }
         else
         {
-            combo.DataSource = Enum.GetValues(typeof(T));
+            combo.DataSource = Enum.GetValues<T>();
         }
         combo.SelectedItem = value;
         if (combo.SelectedIndex < 0 && combo.Items.Count > 0) combo.SelectedIndex = 0;
@@ -2890,7 +2896,7 @@ public sealed partial class MainForm : Form
         RefreshComputeState();
         _outputPage.LoadDesign(_design, stale: false);
         _outputPage.SelectMode("Model");
-        _statusText.Text = "Computed. Model refreshed; Round Sheet and reports are ready.";
+        _statusText.Text = "Computed. Round Sheet and reports are ready.";
     }
 
     private void ExportFieldResultsCsv()
@@ -3493,7 +3499,7 @@ public sealed partial class MainForm : Form
     /// <summary>Validates and writes one value. Returns the reason when it is refused; the hole is then untouched.</summary>
     private string? ApplyScheduleValue(BlastHole hole, string column, string text)
     {
-        HoleEditing.TryParseNumber(text, out double number);
+        _ = HoleEditing.TryParseNumber(text, out double number); // ApplyScheduleEdit has already refused text that is not a number
         HoleEditValues values = new(hole.Group, hole.X, hole.Y, hole.Length, hole.Diameter, hole.Angle, hole.ChargeKg, hole.StemLength, hole.DelayNumber);
         switch (column)
         {
@@ -4353,7 +4359,7 @@ public sealed partial class MainForm : Form
                 review.Action);
             DataGridViewRow row = _delayGrid.Rows[rowIndex];
             bool sequenceOk = string.Equals(review.SequenceCheck, "OK", StringComparison.OrdinalIgnoreCase);
-            bool mixedZones = review.Groups.Contains("/", StringComparison.Ordinal) || review.Groups.Contains(",", StringComparison.Ordinal);
+            bool mixedZones = review.Groups.Contains('/') || review.Groups.Contains(',');
             if (!review.MaxChargeOk || !review.PpvOk || !sequenceOk)
             {
                 row.DefaultCellStyle.BackColor = !review.PpvOk || !sequenceOk ? Color.FromArgb(255, 232, 232) : Color.FromArgb(255, 244, 205);

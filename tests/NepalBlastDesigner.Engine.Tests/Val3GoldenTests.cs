@@ -52,9 +52,9 @@ internal static class Val3GoldenTests
     /// only by luck) and the Holmberg rock constant (c = 0.00573 RMR + 0.057 = 0.372 for RMR 55, not 0.4). They are cleared and the
     /// engineer-selected rock class 3 is used instead: ChargeDemandFromRockClass(3) = Medium and HolmbergRockConstant maps it to
     /// c = 0.40 (Holmberg 1982 / Jimeno 1995 sec. 22.4.1: c = 0.4; Zare & Bruland 2006 sec. 4.6: Medium blastability).
-    /// Cartridge 32 mm / 1200 kg/m3 (Jimeno 1995 sec. 22.4.1 cartridged explosive density; Zare & Bruland 2006 sec. 4.6 assumption list).
+    /// Cartridge 32 mm (VAL-3b) or 38 mm (VAL-3a, ENG-45) at 1200 kg/m3 (Jimeno 1995 sec. 22.4.1 cartridged explosive density; Zare & Bruland 2006 sec. 4.6 assumption list).
     /// </summary>
-    private static BlastDesign Calculate()
+    private static BlastDesign Calculate(double cartridgeMm = 32)
     {
         DesignInput input = TestInputs.Outcome(CutMethod.BurnParallel, BlastDesignMethod.NTNU, GeometryType.DShapeTunnel, 4.5, 4.5, 0.90 * DrilledL);
         input.ArchRadius = 5.3125;
@@ -76,7 +76,7 @@ internal static class Val3GoldenTests
         {
             ExplosiveType = ExplosiveType.CartridgeEmulsion,
             Density = 1200,
-            CartridgeDiameter = 32,
+            CartridgeDiameter = cartridgeMm,
             RWS = 80,
             VOD = 4500
         };
@@ -106,7 +106,10 @@ internal static class Val3GoldenTests
     // ---- VAL-3a: Zare & Bruland 2006 sec. 4.6, Table 7 NTNU column ------------------------------------------------
     public static void Val3NtnuModelRound()
     {
-        BlastDesign design = Calculate();
+        // ENG-45 (owner-approved 2026-12-12): the worked example loads its key holes (lifters, outer cut holes) with 38 mm
+        // cartridges at 1.36 kg/m (Jimeno 1995 sec. 22.4.1); the engine takes one main product, so the round uses 38 mm.
+        // With 32 mm everywhere the round was compared at about 70 % of the published charge concentration.
+        BlastDesign design = Calculate(38);
         List<BlastHole> charged = Zone(design, h => h.Group != HoleGroupType.Empty);
         double drilledMetres = charged.Sum(h => h.Length);
         List<Row> rows = HeaderRows(design);

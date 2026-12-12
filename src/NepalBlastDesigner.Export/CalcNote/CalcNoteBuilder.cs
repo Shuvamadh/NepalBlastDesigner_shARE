@@ -764,7 +764,7 @@ public static partial class CalcNoteBuilder
 
         if (c.T.Get("Predicted mean fragment Xm") is { } xm && haveFrag)
         {
-            if (c.Charged.Count(h => h.ChargeKg > 0) > 0)
+            if (c.Charged.Any(h => h.ChargeKg > 0))
                 b.Add(St("Mean charge per charged hole", "Q_{mean}", "\\frac{Q_{tot}}{N_{ch}}", $"\\frac{{{Sig(c.D.TotalExplosiveKg)}}}{{{N(c.Charged.Count(h => h.ChargeKg > 0))}}}",
                     Sig(c.D.TotalExplosiveKg / c.Charged.Count(h => h.ChargeKg > 0), 4), "kg", "TUNDRA engine (computed)"));
             Match m = Regex.Match(xm.Formula, @"K=([\d.]+) kg/m3, Qavg=([\d.]+) kg");

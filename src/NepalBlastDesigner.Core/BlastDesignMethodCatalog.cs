@@ -56,7 +56,7 @@ public static class BlastDesignMethodCatalog
             if (info.SupportedCuts.Contains(cut)) return cut;
         }
 
-        return info.SupportedCuts.FirstOrDefault();
+        return info.SupportedCuts.Count > 0 ? info.SupportedCuts[0] : default;
     }
 
     public static string SupportedCutsText(BlastDesignMethod method) => Get(method).SupportedCutsText;

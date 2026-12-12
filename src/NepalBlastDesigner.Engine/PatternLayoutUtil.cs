@@ -284,14 +284,69 @@ internal static class PatternLayoutUtil
         Math.Max(0.30, 8.0 * input.HoleDiameter / 1000.0);
 
     /// <summary>
-    /// S9 item (d): minimum collar distance a wall-contour terminus must keep from a corner
-    /// lifter. One full lifter spacing, floored at the production-zone collar clearance - two
-    /// charged collars less than a lifter spacing apart at the same invert corner is a doubled
-    /// hole, not a pattern; the corner is a single station in the lifter row. No new constant:
-    /// both terms are quantities the caller already computed.
+    /// S9 item (d), revised by ENG-46 (owner: "do what is the good blasting pattern", 2026-12-12): minimum collar
+    /// distance between a corner lifter and the nearest wall-contour hole. The corner stays a single charged station
+    /// (no doubled pair), but the next hole up the wall is an ordinary contour neighbour: 0.75 x S_contour, the low end
+    /// of the spacing band matrix A5 accepts for every contour pair (0.75-1.25 S), floored at the production collar
+    /// clearance. It was one full lifter spacing (0.9-1.2 m), which with the stations skipped in the invert band left
+    /// the wall foot 1.4-2.1 m without a contour hole (docs/verification/VAL2_VAL3_CHARGE_AND_BURDEN_2026-12-12.md).
     /// </summary>
-    internal static double CornerLifterClearance(DesignInput input, double lifterSpacing) =>
-        Math.Max(lifterSpacing, MinimumCollarClearance(input));
+    internal static double CornerLifterClearance(DesignInput input, double contourSpacing) =>
+        Math.Max(WallFootClearanceFactor * contourSpacing, MinimumCollarClearance(input));
+
+    internal const double WallFootClearanceFactor = 0.75;
+
+    /// <summary>Largest corner-lifter to first-wall-contour distance left unfilled, in contour spacings (the A5 upper band).</summary>
+    internal const double WallFootMaxGapFactor = 1.25;
+
+    /// <summary>
+    /// ENG-46: closes the wall foot. Where the distance from a corner lifter to the lowest contour hole on its wall exceeds
+    /// 1.25 x S_contour, contour holes are added on the wall between them at equal spacing (no closer than the corner
+    /// clearance to the lifter, so a gap of up to 1.5 x S_contour can remain), and the smooth-blasting spacing runs down
+    /// to the corner. Project layout rule, not a published constant. Returns the number of holes added. Holes are placed 0.10 m inside the profile like every contour station.
+    /// </summary>
+    internal static int FillWallFoot(List<BlastHole> holes, TunnelSectionProfile section, double sContour, double cornerClearance,
+        Action<double, double> addContour)
+    {
+        int added = 0;
+        foreach (BlastHole corner in CornerLifters(holes))
+        {
+            int side = Math.Sign(corner.X);
+            if (side == 0) continue;
+            BlastHole? lowest = holes
+                .Where(h => h.Group == HoleGroupType.Contour && Math.Sign(h.X) == side && h.Y > corner.Y)
+                .OrderBy(h => h.Y).FirstOrDefault();
+            if (lowest is null) continue;
+            double gap = Math.Sqrt(Math.Pow(lowest.X - corner.X, 2) + Math.Pow(lowest.Y - corner.Y, 2));
+            if (gap <= WallFootMaxGapFactor * sContour) continue;
+            int n = (int)Math.Ceiling(gap / sContour) - 1;
+            while (n > 0 && gap / (n + 1) < cornerClearance) n--;
+            for (int k = 1; k <= n; k++)
+            {
+                double targetY = corner.Y + k * (lowest.Y - corner.Y) / (n + 1);
+                // The wall at this height from the profile's own horizontal span (works for polygon profiles whose
+                // sampled boundary holds only the vertices, such as rectangular and D sections).
+                if (!TryHorizontalSpan(section, targetY, out double left, out double right)) continue;
+                ProfilePoint boundary = new(side < 0 ? left : right, targetY);
+                (double x, double y) = OffsetInside(section, boundary, 0.10);
+                if (!TunnelSectionCatalog.Contains(section, x, y)) continue;
+                if (TooClose(holes, x, y, Math.Min(cornerClearance, 0.6 * sContour))) continue;
+                addContour(x, y);
+                added++;
+            }
+        }
+        return added;
+    }
+
+    internal static DesignTraceEntry WallFootTrace(int added, double sContour, double cornerClearance) =>
+        new("Wall-foot contour holes added", added, "-",
+            $"Where a corner lifter is more than {WallFootMaxGapFactor:0.##} x S_contour = {WallFootMaxGapFactor * sContour:F2} m from the lowest " +
+            $"contour hole on its wall, contour holes are added between them at equal spacing, none closer than the corner clearance " +
+            $"{cornerClearance:F2} m ({WallFootClearanceFactor:0.##} x S_contour) to the corner lifter, so the smooth-blasting spacing runs down to the corner and the corner " +
+            "stays one charged station. Because no added hole may sit closer than the corner clearance, a gap of up to 1.5 x S_contour can " +
+            "remain where one more hole would not fit. A value of 0 means both wall feet were already within the band.",
+            "ENG-46 (owner 2026-12-12: 'do what is the good blasting pattern'); project layout rule, not a published constant; contour spacing " +
+            "S_contour from Zare & Bruland 2006 Table 2");
 
     /// <summary>
     /// The corner lifters: the outermost collar on each side of the single lifter row, i.e. the

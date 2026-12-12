@@ -209,7 +209,7 @@ internal static class Exp4DrawingSheetTests
         // Vector content: paths, curves, dashes, text; parentheses and backslash in the project name are escaped.
         foreach (string op in new[] { " m\n", " l S\n", " c\n", "] 0 d\n", " l\nS\n", "1 J 1 j\n" })
             Check.That(s.Contains(op, StringComparison.Ordinal), $"PDF content stream lacks operator '{op.Trim()}'.");
-        int shown = System.Text.RegularExpressions.Regex.Matches(s, @"BT /F1 [^\n]* Tj 0 Tr ET").Count;
+        int shown = System.Text.RegularExpressions.Regex.Count(s, @"BT /F1 [^\n]* Tj 0 Tr ET");
         Check.That(shown > 0 && shown == s.Split(" Tj").Length - 1 && shown == s.Split(" 3 Tr ").Length - 1, "EXP-7: every text operator must be invisible (3 Tr); the visible lettering is stroked line work.");
         Check.That(!s.Contains("/Subtype /Image", StringComparison.Ordinal), "The sheet must be vector, not a raster image.");
     }

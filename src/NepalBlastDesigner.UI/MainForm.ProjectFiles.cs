@@ -15,7 +15,7 @@ public sealed partial class MainForm
     private string? _suggestedFileName;
 
     /// <summary>Set by the smokes to answer a question. Null = the unattended default.</summary>
-    internal Func<string, DialogResult?>? PromptAnswer;
+    internal Func<string, DialogResult?>? PromptAnswer { get; set; }
     /// <summary>Keys of the questions asked, for the smokes.</summary>
     internal readonly List<string> PromptLog = [];
 
@@ -509,11 +509,13 @@ public sealed partial class MainForm
             MessageBoxButtons.YesNo, DialogResult.Yes) == DialogResult.Yes;
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions FingerprintOptions = new()
+    {
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
+    };
+
     private static string InputFingerprint(DesignInput input) =>
-        System.Text.Json.JsonSerializer.Serialize(input, new System.Text.Json.JsonSerializerOptions
-        {
-            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
-        });
+        System.Text.Json.JsonSerializer.Serialize(input, FingerprintOptions);
 
     /// <summary>Marks the design stale when the input differs from <paramref name="before"/>, dirty otherwise.</summary>
     private void MarkInputChanged(string before, string status)

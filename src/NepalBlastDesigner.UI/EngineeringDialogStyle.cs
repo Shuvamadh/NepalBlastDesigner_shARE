@@ -15,7 +15,12 @@ internal static class EngineeringDialogStyle
     private static Color Muted => UiPalette.DialogMutedText;
     private static Color Accent => UiPalette.Accent; // UI-63: one accent app-wide (was 43,111,145)
 
-    internal static void Apply(Form form, string heading, string description, Button primaryButton)
+    internal static void Apply(Form form, string heading, string description, Button primaryButton) =>
+        Apply(form, heading, description, primaryButton, withChecks: false);
+
+    /// <summary><paramref name="withChecks"/>: always add the Checks pane (UI-67: a dialog that reports its own checks
+    /// through <see cref="SetChecks"/> without guide-tagged input boxes, such as the section dialog).</summary>
+    internal static void Apply(Form form, string heading, string description, Button primaryButton, bool withChecks)
     {
         // UI-58: the dialogs are built in 96-dpi pixels. Without AutoScaleDimensions the scale factor is 1, so at
         // 150 % only the fonts grew and every fixed size (dialog, rows, header) stayed small and clipped text.
@@ -114,7 +119,7 @@ internal static class EngineeringDialogStyle
         };
         StyleTree(body);
         StylePrimaryButton(primaryButton);
-        BuildShell(form, body, primaryButton);
+        BuildShell(form, body, primaryButton, withChecks);
         DialogScreenFit.Attach(form);
     }
 
@@ -123,7 +128,7 @@ internal static class EngineeringDialogStyle
 
     /// <summary>UI-59: page list (when the body holds a TabControl with two or more pages), Checks pane and
     /// standard footer. The dialogs keep every control they created; this only re-parents and restyles.</summary>
-    private static void BuildShell(Form form, Panel body, Button primaryButton)
+    private static void BuildShell(Form form, Panel body, Button primaryButton, bool withChecks)
     {
         DialogShellState state = new(form);
         TabControl? tabs = body.Controls.OfType<TabControl>().FirstOrDefault(t => t.TabPages.Count >= 2);
@@ -159,7 +164,7 @@ internal static class EngineeringDialogStyle
 
         if (footer is not null) WrapFooter(form, body, footer, primaryButton);
 
-        if (tabs is not null || AnyGuide(body))
+        if (withChecks || tabs is not null || AnyGuide(body))
         {
             DialogChecksPane pane = new();
             body.Controls.Add(pane);
@@ -357,7 +362,15 @@ internal static class EngineeringDialogStyle
         };
         table.Controls.Add(parameter, 0, row);
         editor.Margin = new Padding(4, 1, 4, 1);
-        editor.Dock = DockStyle.Fill;
+        // UI-69: a single-line editor in a row made taller by a wrapped caption sat at the top of its cell while the
+        // caption, unit and range were centred. Anchored left and right it is centred like them; full-width
+        // editors (notes, info bands, grids) still fill the cell.
+        if (fullWidth) editor.Dock = DockStyle.Fill;
+        else
+        {
+            editor.Dock = DockStyle.None;
+            editor.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        }
         table.Controls.Add(editor, 1, row);
         if (fullWidth)
         {
