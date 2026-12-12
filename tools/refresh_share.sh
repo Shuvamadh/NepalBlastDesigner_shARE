@@ -30,6 +30,11 @@ KEEP=(
   verification/expected_oracle.csv
   verification/baselines
   verification/oracle.py
+  THIRD_PARTY_NOTICES.md
+  licenses
+  packaging
+  scripts/fetch_sim_tools.ps1
+  scripts/sim-tools.lock
 )
 
 SHARE_ROOT="$(git rev-parse --show-toplevel)"

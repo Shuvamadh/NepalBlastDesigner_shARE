@@ -28,18 +28,19 @@ jobs:
           dotnet tests/NepalBlastDesigner.Engine.Tests/bin/Release/net8.0/NepalBlastDesigner.Engine.Tests.dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish self-contained win-x64 app
+      - name: Build zip and installer (app + bundled Gmsh)
         shell: pwsh
         run: |
-          $sha = (git rev-parse --short HEAD)
-          $folder = "TUNDRA-beta-$env:GITHUB_RUN_NUMBER-win-x64"
-          dotnet publish src/NepalBlastDesigner.UI -c Release -r win-x64 --self-contained true `
-            -p:IncludeSmokes=false -p:DebugType=none -p:DebugSymbols=false `
-            -p:BuildId="share-$env:GITHUB_RUN_NUMBER" `
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "out/$folder"
+          choco install innosetup -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path "out/$folder" -DestinationPath "$folder.zip"
-          "ZIP=$folder.zip" | Out-File -Append $env:GITHUB_ENV
+          $sha = (git rev-parse --short HEAD)
+          $name = "TUNDRA-beta-$env:GITHUB_RUN_NUMBER"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          pwsh packaging/build_installer.ps1 -Name $name -BuildId "share-$env:GITHUB_RUN_NUMBER" -Iscc $iscc -OutRoot out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SETUP=out/$name-setup.exe" | Out-File -Append $env:GITHUB_ENV
+          "ZIP=out/$name-win-x64.zip" | Out-File -Append $env:GITHUB_ENV
+          "GMSH_SRC=third_party/sim-tools/sources/gmsh-4.15.2-source.tgz" | Out-File -Append $env:GITHUB_ENV
           "TAG=beta-$env:GITHUB_RUN_NUMBER" | Out-File -Append $env:GITHUB_ENV
           "TITLE=TUNDRA beta $env:GITHUB_RUN_NUMBER ($sha)" | Out-File -Append $env:GITHUB_ENV
 
@@ -49,14 +50,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $notes = @"
-          Beta build for testing. Windows 10/11, 64-bit. No install needed.
+          Beta build for testing. Windows 10/11, 64-bit.
 
-          1. Download $env:ZIP below.
-          2. Right-click it > Extract All.
-          3. Open the extracted folder and run NepalBlastDesigner.UI.exe.
-             If Windows SmartScreen warns, click More info > Run anyway.
+          Easiest: download $(Split-Path $env:SETUP -Leaf) below and run it. It installs for your user only
+          (no admin rights), adds TUNDRA to the Start menu, and can be removed from Settings > Apps.
+          If Windows SmartScreen warns, click More info > Run anyway.
+
+          No-install option: download $(Split-Path $env:ZIP -Leaf), right-click > Extract All, and run
+          NepalBlastDesigner.UI.exe from the extracted folder.
+
+          Blast simulation: Gmsh (GPL, unmodified) is included in tools\gmsh; its source code is attached
+          below as gmsh-4.15.2-source.tgz. The OpenCourant solver (AGPL) is not included: press
+          Install OpenCourant in Blast simulation > Details > Tools to download it from its official release.
 
           This is decision-support software. Final blast design, approval and execution remain the
           responsibility of a qualified blasting engineer.
           "@
-          gh release create $env:TAG $env:ZIP --title $env:TITLE --notes $notes --prerelease --target $env:GITHUB_SHA
+          gh release create $env:TAG $env:SETUP $env:ZIP $env:GMSH_SRC --title $env:TITLE --notes $notes --prerelease --target $env:GITHUB_SHA
