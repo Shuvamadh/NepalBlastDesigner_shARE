@@ -680,18 +680,23 @@ static class Program
                     CutMethod = CutMethod.BurnParallel
                 });
                 IReadOnlyList<CutStageSummary> stages = DesignEngine.SummarizeCutStages(design);
+                // The parallel cut is now staged by the NTNU incremental method ("NTNU cut stage 1..n"); older
+                // Holmberg-square designs still label "Burn cut first square" etc. Either is a valid staged cut.
+                static bool IsBurnStage(string name, int n) =>
+                    name.Contains(n switch { 1 => "first square", 2 => "second square", _ => "third square" }, StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals($"NTNU cut stage {n}", StringComparison.OrdinalIgnoreCase);
                 if (stages.Count < 4 ||
                     stages.All(s => !s.StageName.Contains("Relief", StringComparison.OrdinalIgnoreCase)) ||
-                    stages.All(s => !s.StageName.Contains("first square", StringComparison.OrdinalIgnoreCase)) ||
-                    stages.All(s => !s.StageName.Contains("second square", StringComparison.OrdinalIgnoreCase)) ||
-                    stages.All(s => !s.StageName.Contains("third square", StringComparison.OrdinalIgnoreCase)))
+                    stages.All(s => !IsBurnStage(s.StageName, 1)) ||
+                    stages.All(s => !IsBurnStage(s.StageName, 2)) ||
+                    stages.All(s => !IsBurnStage(s.StageName, 3)))
                 {
-                    throw new InvalidOperationException("Cut stage summary smoke failed: expected relief and three burn-cut square stages.");
+                    throw new InvalidOperationException("Cut stage summary smoke failed: expected relief and three burn-cut stages. Got: " + string.Join(", ", stages.Select(s => s.StageName)));
                 }
                 string html = HtmlReportExporter.BuildString(design);
                 if (!html.Contains("Cut Design Stages", StringComparison.Ordinal) ||
-                    !html.Contains("Burn cut first square", StringComparison.Ordinal) ||
-                    !html.Contains("Burn cut third square", StringComparison.Ordinal))
+                    !(html.Contains("Burn cut first square", StringComparison.Ordinal) || html.Contains("NTNU cut stage 1", StringComparison.Ordinal)) ||
+                    !(html.Contains("Burn cut third square", StringComparison.Ordinal) || html.Contains("NTNU cut stage 3", StringComparison.Ordinal)))
                 {
                     throw new InvalidOperationException("Cut stage summary smoke failed: HTML report does not include cut-stage details.");
                 }
@@ -706,7 +711,8 @@ static class Program
                 bool hasCutStageRows = grid.Rows.Cast<DataGridViewRow>()
                     .Where(row => !row.IsNewRow)
                     .Any(row => Convert.ToString(row.Cells["Zone"].Value)?.Equals("Cut design", StringComparison.OrdinalIgnoreCase) == true &&
-                                Convert.ToString(row.Cells["Subsection"].Value)?.Contains("third square", StringComparison.OrdinalIgnoreCase) == true);
+                                (Convert.ToString(row.Cells["Subsection"].Value) is string sub &&
+                                 (sub.Contains("third square", StringComparison.OrdinalIgnoreCase) || sub.Contains("NTNU cut stage 3", StringComparison.OrdinalIgnoreCase))));
                 if (!hasCutStageRows)
                 {
                     throw new InvalidOperationException("Cut stage summary smoke failed: Zone Output Details grid does not show cut-stage rows.");
@@ -740,8 +746,8 @@ static class Program
                     !dxf.Contains("V-V SECTION - ELEVATION VS DEPTH", StringComparison.Ordinal) ||
                     !dxf.Contains("time/int ms", StringComparison.Ordinal) ||
                     !dxf.Contains("Relief / empty holes", StringComparison.Ordinal) ||
-                    !dxf.Contains("Burn cut first square", StringComparison.Ordinal) ||
-                    !dxf.Contains("Burn cut third square", StringComparison.Ordinal))
+                    !(dxf.Contains("Burn cut first square", StringComparison.Ordinal) || dxf.Contains("NTNU cut stage 1", StringComparison.Ordinal)) ||
+                    !(dxf.Contains("Burn cut third square", StringComparison.Ordinal) || dxf.Contains("NTNU cut stage 3", StringComparison.Ordinal)))
                 {
                     throw new InvalidOperationException("DXF cut-stage smoke failed: staged cut table or drawing legend was not written to the engineering drawing.");
                 }
@@ -856,7 +862,7 @@ static class Program
                         }
 
                         bool hasExpectedStage = cutMethod == CutMethod.BurnParallel
-                            ? stages.Any(s => s.StageName.Contains("Burn cut", StringComparison.OrdinalIgnoreCase))
+                            ? stages.Any(s => s.StageName.Contains("Burn cut", StringComparison.OrdinalIgnoreCase) || s.StageName.StartsWith("NTNU cut stage", StringComparison.OrdinalIgnoreCase))
                             : stages.Any(s => s.StageName.Contains("Wedge", StringComparison.OrdinalIgnoreCase));
                         if (!hasExpectedStage)
                         {

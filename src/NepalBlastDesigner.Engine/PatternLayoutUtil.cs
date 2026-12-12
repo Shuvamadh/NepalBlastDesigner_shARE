@@ -87,11 +87,16 @@ internal static class PatternLayoutUtil
     }
 
     /// <summary>Evenly spaced positions across [left, right] with spacing not exceeding maxSpacing. Always symmetric about the interval centre.</summary>
-    internal static List<double> EvenPositions(double left, double right, double maxSpacing)
+    internal static List<double> EvenPositions(double left, double right, double maxSpacing, double overshoot = 0.0)
     {
         double span = right - left;
         if (span <= 0.05) return [(left + right) / 2.0];
-        int count = Math.Max(2, (int)Math.Ceiling(span / Math.Max(0.2, maxSpacing)) + 1);
+        double s = Math.Max(0.2, maxSpacing);
+        // overshoot > 0: a spacing up to s x (1 + overshoot) is accepted instead of adding a hole (rounding to a whole
+        // number of holes, NTNU 2A-05 sec. 6.13: "adjust the recommended burden and spacing to get an integer number").
+        int gaps = (int)Math.Ceiling(span / s);
+        if (overshoot > 0 && gaps > 1 && span / (gaps - 1) <= s * (1 + overshoot)) gaps--;
+        int count = Math.Max(2, gaps + 1);
         double actual = span / (count - 1);
         List<double> positions = [];
         for (int i = 0; i < count; i++) positions.Add(left + i * actual);

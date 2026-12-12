@@ -244,7 +244,7 @@ tests.Add(("ENG-26: cut validity guards report bridge, a/dg and W119/W120 at the
 tests.Add(("ENG-11: 64 mm ANFO uses digitized NTNU Fig 4.3 (monotonic, Poor>=Good, heavier than 48 mm Fig 4.2)", NtnuFig43SixtyFourMmAnfo));
 
 // VAL-1 / VAL-2: published worked examples, registered as known-failing until the ticket named here lands.
-tests.Add(("VAL-1: NTNU 2A-05 sec. 6.1 cartridged round golden case (KnownFailing ENG-16)", KnownFailing.Register("ENG-16", Val1Val2GoldenTests.Val1CartridgedRound)));
+tests.Add(("VAL-1: NTNU 2A-05 sec. 6.1 cartridged round golden case", Val1Val2GoldenTests.Val1CartridgedRound));
 tests.Add(("VAL-2: NTNU 2A-05 sec. 6.2 ANFO round golden case (KnownFailing ENG-16)", KnownFailing.Register("ENG-16", Val1Val2GoldenTests.Val2AnfoRound)));
 tests.Add(("VAL-3a: Zare & Bruland 2006 sec. 4.6 NTNU model, 19.5 m2", KnownFailing.Register("ENG-16", Val3GoldenTests.Val3NtnuModelRound)));
 tests.Add(("VAL-3b: Holmberg 1982 four-section cut (Jimeno 1995 sec. 22.4.1), 19.5 m2", KnownFailing.Register("ENG-22", Val3GoldenTests.Val3HolmbergCut)));
@@ -387,9 +387,9 @@ static void Eng25SmallFaceNtnuPrimaryDoedCrossCheck()
     // Moved a third time by ENG-36 (re-approved by owner 2026-12-07, equal-arc contour spacing): 53 -> 48 holes, 98.76 -> 95.01 kg.
     // ENG-16 part 2 (spec-predicted): contour burden/spacing now follow the face area (2A-05 sec. 3.46, low end at 20 m2),
     // so this ~13 m2 face takes the tighter end of the interval: contour 13 -> 15, total 48 -> 50 holes, 95.01 -> 96.51 kg.
-    // ENG-22 (NTNU incremental cut replaces the Holmberg quadrangle cut): 50 -> 43 holes.
-    Assert(design.TotalHoles == 43, $"Expected NTNU hole count unaffected by the ENG-15B small-face DoED floor (target-only change); got {design.TotalHoles}, expected 43.");
-    Assert(Math.Abs(design.TotalExplosiveKg - 77.86) < 0.5, $"Expected NTNU total charge unaffected by the ENG-15B small-face DoED floor (target-only change); got {design.TotalExplosiveKg:0.##} kg, expected ~77.86 kg (77.26 kg before ENG-24 pull 0.91 -> 0.90, 96.51 kg before ENG-22, 95.01 kg before ENG-16 part 2, 98.76 kg before ENG-36, 103.79 kg before ENG-16/27).");
+    // ENG-22 (NTNU incremental cut replaces the Holmberg quadrangle cut): 50 -> 43 holes. ENG-44 (lifters rounded to a whole number of holes, 2A-05 sec. 6.13): 43 -> 42 - PENDING owner approval.
+    Assert(design.TotalHoles == 42, $"Expected NTNU hole count unaffected by the ENG-15B small-face DoED floor (target-only change); got {design.TotalHoles}, expected 42.");
+    Assert(Math.Abs(design.TotalExplosiveKg - 75.08) < 0.5, $"Expected NTNU total charge unaffected by the ENG-15B small-face DoED floor (target-only change); got {design.TotalExplosiveKg:0.##} kg, expected ~75.08 kg (77.86 kg before ENG-44 lifter rounding, 77.26 kg before ENG-24 pull 0.91 -> 0.90, 96.51 kg before ENG-22, 95.01 kg before ENG-16 part 2, 98.76 kg before ENG-36, 103.79 kg before ENG-16/27).");
 }
 
 static DesignInput Eng20Input(double reliefDiaMm, int reliefCount)

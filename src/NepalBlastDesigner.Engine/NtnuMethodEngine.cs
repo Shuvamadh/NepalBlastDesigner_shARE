@@ -1148,6 +1148,9 @@ public static class NtnuMethodEngine
     /// <summary>ENG-19: rock web left between neighbouring relief holes (project layout rule).</summary>
     internal const double ReliefClusterWebM = 0.02;
 
+    /// <summary>ENG-44: the lifter spacing may exceed the table S by this fraction rather than add a hole (2A-05 sec. 6.13 / 3.47 item 8).</summary>
+    internal const double LifterSpacingOvershoot = 0.05;
+
     private static void BuildLifters(DesignInput input, TunnelSectionProfile section, List<BlastHole> holes,
         double bLift, double sLift, double L, double qFull, List<DesignTraceEntry> trace)
     {
@@ -1159,7 +1162,11 @@ public static class NtnuMethodEngine
         // pattern puts at the invert corners. Tagged here so the drawing, the round sheet and a
         // reader of the hole table can all tell which two they are; BuildContour and
         // DetonatorPlanEngine identify them geometrically (outermost X) rather than by this text.
-        List<double> xs = PatternLayoutUtil.EvenPositions(left + 0.15, right - 0.15, sLift);
+        // ENG-44: 2A-05 sec. 6.13 rounds the invert to a whole number of holes ("adjust the recommended burden and
+        // spacing to get an integer number of holes"; 8 invert holes at E = 0.8 m over the 6.1 m invert, i.e. 0.83 m).
+        // A spacing up to 5 % over the table value is accepted before another hole is added (5 % = the hole-number
+        // tolerance of sec. 3.47 item 8).
+        List<double> xs = PatternLayoutUtil.EvenPositions(left + 0.15, right - 0.15, sLift, LifterSpacingOvershoot);
         for (int i = 0; i < xs.Count; i++)
         {
             bool isCorner = i == 0 || i == xs.Count - 1;
@@ -1170,7 +1177,8 @@ public static class NtnuMethodEngine
         }
 
         trace.Add(new("Lifter row span (wall to wall)", Math.Round(right - left, 2), "m",
-            $"Single lifter row at invert + 0.12 m running the full invert width: {xs.Count} collars evenly spaced at <= S = {sLift:F2} m, " +
+            $"Single lifter row at invert + 0.12 m running the full invert width: {xs.Count} collars evenly spaced at {(xs.Count > 1 ? (xs[^1] - xs[0]) / (xs.Count - 1) : 0):F2} m " +
+            $"(<= S x 1.05 = {sLift * (1 + LifterSpacingOvershoot):F2} m: rounded to a whole number of holes, 2A-05 sec. 6.13), " +
             "outermost collar 0.15 m inside each wall foot. The two end collars are the corner lifters - they are the only holes at the invert " +
             "corners (the wall contour terminus is suppressed there, see 'Wall-contour terminus omitted at invert corner') and they fire last.",
             PatternLayoutUtil.LifterFullSpanCitation));
