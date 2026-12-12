@@ -20,6 +20,7 @@ KEEP=(
   Directory.Build.props
   NuGet.Config
   .gitattributes
+  .editorconfig
   .gitignore
   README.md
   docs/ENGINEERING_STANDARDS.md
